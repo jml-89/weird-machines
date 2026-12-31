@@ -12,17 +12,18 @@
 
 pub mod gumball;
 pub mod gumball11;
+pub mod gumball12;
 pub mod level;
 pub mod machine;
 
-pub use level::{Level, Session, Verdict};
+pub use level::{runs, Goal, Level, Order, Run, Session, Verdict};
 pub use machine::{
     Dir, Effect, Event, Hopper, HopperId, InputId, Linkage, Machine, Notch, Trigger, Wheel, WheelId,
 };
 
 /// Every machine in the game, in the order the player meets them.
 pub fn levels() -> Vec<Level> {
-    vec![gumball::level(), gumball11::level()]
+    vec![gumball::level(), gumball11::level(), gumball12::level()]
 }
 
 /// What must be true of every machine, whichever it is. A new level that
@@ -40,8 +41,20 @@ mod tests {
             for w in &m.wheels {
                 assert!(w.size >= 2 && w.pos < w.size, "{t}: wheel {}", w.name);
             }
-            assert!(level.claim.hopper.0 < m.hoppers.len(), "{t}: claim hopper");
-            assert!(level.claim.cost.0 < m.inputs.len(), "{t}: claim input");
+            assert!(!level.orders.is_empty(), "{t}: nothing to do");
+            for order in &level.orders {
+                let o = order.text;
+                assert!(order.goal.cost().0 < m.inputs.len(), "{t}: {o}");
+                let hoppers: Vec<HopperId> = match &order.goal {
+                    Goal::Empty { hopper, .. } | Goal::Price { hopper, .. } => vec![*hopper],
+                    Goal::Pull { input, runs, .. } => {
+                        assert!(input.0 < m.inputs.len(), "{t}: {o}");
+                        assert!(runs.iter().all(|r| r.count > 0), "{t}: {o}");
+                        runs.iter().map(|r| r.hopper).collect()
+                    }
+                };
+                assert!(hoppers.iter().all(|h| h.0 < m.hoppers.len()), "{t}: {o}");
+            }
             for k in &m.linkages {
                 match k.trigger {
                     Trigger::Input(i) => assert!(i.0 < m.inputs.len(), "{t}: {i:?}"),
@@ -75,15 +88,12 @@ mod tests {
     }
 
     /// Nothing the player can do, from anywhere they can get to, jams one.
+    /// Only the wheels need telling apart: a hopper never moves a wheel, so
+    /// what it holds cannot change whether a cascade settles.
     #[test]
     fn no_machine_can_be_jammed() {
         for level in levels() {
-            let key = |m: &Machine| -> (Vec<u8>, Vec<u32>) {
-                (
-                    m.wheels.iter().map(|w| w.pos).collect(),
-                    m.hoppers.iter().map(|h| h.count).collect(),
-                )
-            };
+            let key = |m: &Machine| -> Vec<u8> { m.wheels.iter().map(|w| w.pos).collect() };
             let mut seen = HashSet::new();
             let mut todo = vec![level.machine.clone()];
             while let Some(machine) = todo.pop() {
@@ -100,12 +110,20 @@ mod tests {
         }
     }
 
-    /// Every guarantee can be proved wrong: that is the game.
+    /// Every order can be done against the manual: that is the game.
     #[test]
-    fn every_guarantee_is_false() {
+    fn every_order_can_be_done() {
         for l in levels() {
-            let (cost, _) = level::cheapest(&l).unwrap_or_else(|| panic!("{}", l.title));
-            assert!(cost < l.claim.claimed, "{}", l.title);
+            for (i, order) in l.orders.iter().enumerate() {
+                let (cost, tape) =
+                    level::cheapest(&l, i).unwrap_or_else(|| panic!("{}: {}", l.title, order.text));
+                let mut s = Session::new(l.clone());
+                for input in tape {
+                    s.press(input);
+                }
+                let done = Verdict::Falsified { cost };
+                assert_eq!(s.verdict(i), done, "{}: {}", l.title, order.text);
+            }
         }
     }
 }

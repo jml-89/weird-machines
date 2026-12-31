@@ -11,12 +11,17 @@ A machine is made of wheels, hoppers and linkages, and obeys three laws:
 3. **Linkages are conditional nudges.** When something happens, and no pawl
    objects, wheels are nudged. Nudges cascade.
 
-There are two machines so far, and each comes with an operator's manual and a
-guarantee to prove wrong:
+There are three machines so far. Each comes with an operator's manual, which is
+true, and with orders: things the manual says cannot be done.
 
 1. **Gumball Vendor No. 10.** One wheel, one pawl.
 2. **Gumball Vendor No. 11.** No. 10 with both its faults mended, by a second
    pawl and a tens wheel to take the carry. The two mends do not agree.
+3. **Gumball Vendor No. 12.** A vendor that serves itself: one pull sets a crank
+   turning, and a cam steps it through its jobs. The cam shares a shaft with the
+   credit wheels, so what one pull does is decided by where the wheels were
+   left. The inputs that leave them there are a program, and its orders are
+   outputs to write programs for.
 
 ## Layout
 

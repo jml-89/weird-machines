@@ -25,9 +25,11 @@ In the kernel, a machine is wheels, hoppers and a table of linkages
 (`machine.rs`); pressing an input returns the list of events that followed. The
 web crate only plays those events back. It never decides what happens.
 
-A level (`level.rs`) is a machine, its manual and one claim to prove wrong; each
-has a module of its own and a place in `wm_kernel::levels()`. Give a new level a
-test that pins its cheapest solution with `level::cheapest`. The view
+A level (`level.rs`) is a machine, its manual and its orders: things the manual
+says cannot be done, each with a `Goal` the kernel can judge. Each level has a
+module of its own and a place in `wm_kernel::levels()`. Give a new level a test
+that pins the cheapest program for every order with `level::cheapest`. A session
+keeps the shortest tape that has done each order; those outlast a reset. The view
 (`web/src/view.rs`) lays out any machine from its table and knows no level by
 name; only an input's name (`COIN`, `KNOB`, anything else is a lever) picks how
 its control is drawn.

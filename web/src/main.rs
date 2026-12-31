@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, KeyboardEvent, MouseEvent, Window};
-use wm_kernel::{Level, Session};
+use wm_kernel::Session;
 
 use audio::Audio;
 use gfx::{rgb, Fit, Gfx};
@@ -24,10 +24,11 @@ struct App {
     canvas: HtmlCanvasElement,
     gfx: Gfx,
     audio: Audio,
-    levels: Vec<Level>,
-    /// Which of `levels` is on the stage.
+    /// One sitting at each machine. What has been proved at one is kept
+    /// while the player is at another.
+    sessions: Vec<Session>,
+    /// Which of them is on the stage.
     index: usize,
-    session: Session,
     view: View,
     last_frame: Option<f64>,
 }
@@ -37,7 +38,7 @@ impl App {
         self.audio.wake();
         match action {
             Action::Input(input) => {
-                let events = self.session.press(input);
+                let events = self.sessions[self.index].press(input);
                 self.view.enqueue(events);
             }
             Action::Reset => self.load(self.index),
@@ -45,11 +46,11 @@ impl App {
         }
     }
 
-    /// Put a fresh copy of this machine on the stage.
+    /// Put this machine on the stage, as it was built.
     fn load(&mut self, index: usize) {
         self.index = index;
-        self.session = Session::new(self.levels[index].clone());
-        self.view = View::new(&self.levels[index], index, self.levels.len());
+        self.sessions[index].reset();
+        self.view = View::new(self.sessions[index].level(), index, self.sessions.len());
     }
 
     fn click(&mut self, x: f32, y: f32) {
@@ -86,9 +87,10 @@ impl App {
             self.canvas.set_height(h);
         }
 
-        self.view.update(dt, &self.audio, &self.session);
+        let session = &self.sessions[self.index];
+        self.view.update(dt, &self.audio, session);
         self.gfx.begin(w, h, rgb(0x17150f));
-        self.view.draw(&mut self.gfx, &self.session);
+        self.view.draw(&mut self.gfx, session);
         self.gfx.end();
     }
 }
@@ -102,14 +104,14 @@ fn run() -> Result<(), JsValue> {
         .dyn_into()?;
 
     let levels = wm_kernel::levels();
+    let view = View::new(&levels[0], 0, levels.len());
     let app = Rc::new(RefCell::new(App {
         gfx: Gfx::new(&canvas)?,
         window: window.clone(),
         canvas: canvas.clone(),
         audio: Audio::default(),
-        session: Session::new(levels[0].clone()),
-        view: View::new(&levels[0], 0, levels.len()),
-        levels,
+        view,
+        sessions: levels.into_iter().map(Session::new).collect(),
         index: 0,
         last_frame: None,
     }));
