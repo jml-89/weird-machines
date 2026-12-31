@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["kernel", "web"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[profile.release]
+opt-level = "s"
+lto = true
