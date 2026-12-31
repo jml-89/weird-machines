@@ -34,13 +34,17 @@ Dependencies point one way: web crate → kernel. Never the reverse.
 - Use a rustup-managed stable toolchain with the `wasm32-unknown-unknown` target.
   A distro-packaged `cargo` usually has no wasm target; if a wasm build fails with
   a missing `core`/`std`, check which `cargo` is first on `PATH`.
-- JS glue is generated with `wasm-bindgen-cli` directly (no `wasm-pack`). The CLI
-  version must equal the `wasm-bindgen` crate version exactly; currently **0.2.132**.
-  Pin the crate with `=` and bump both together.
+- The web build goes through [Trunk](https://trunkrs.dev) (`cargo install --locked trunk`):
+  `trunk serve` for the dev loop, `trunk build --release` for output in `dist/`.
+  Do not hand-roll `wasm-bindgen` invocations or add `wasm-pack`.
+- Trunk fetches a `wasm-bindgen` CLI matching the crate version, and `wasm-opt`,
+  on its own. Do not pin or install either by hand for the build.
+- Trunk has no TypeScript pipeline. If the TypeScript shell needs compiling, wire
+  it as a Trunk pre-build hook rather than a separate build step.
 
 ## Before calling work done
 
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets` are clean.
 - `cargo test --workspace` passes.
-- The web crate still builds for `wasm32-unknown-unknown`.
+- `trunk build` succeeds.
 - Report what was and was not verified; do not claim a browser check you did not run.
