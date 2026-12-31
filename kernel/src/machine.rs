@@ -285,6 +285,45 @@ mod tests {
         assert_eq!((m.wheels[0].pos, m.wheels[1].pos), (5, 3));
     }
 
+    /// A wrap is answered only after the linkage that caused it has finished,
+    /// and its pawls feel where the wheels rest then, not where they were as
+    /// the wheel came round.
+    #[test]
+    fn a_wrap_waits_for_the_linkage_that_caused_it() {
+        let (a, b) = (WheelId(0), WheelId(1));
+        let forward = |wheel| Effect::Nudge {
+            wheel,
+            dir: Dir::Forward,
+            clicks: 1,
+        };
+        let guard = Notch { wheel: b, at: 1 };
+        let mut m = Machine {
+            wheels: vec![wheel("a", 2, 1), wheel("b", 10, 0)],
+            hoppers: vec![],
+            inputs: vec!["go"],
+            linkages: vec![
+                Linkage {
+                    trigger: Trigger::Input(InputId(0)),
+                    pawls: vec![],
+                    effects: vec![forward(a), forward(b)],
+                },
+                Linkage {
+                    trigger: Trigger::Wrap {
+                        wheel: a,
+                        dir: Dir::Forward,
+                    },
+                    pawls: vec![guard],
+                    effects: vec![forward(b)],
+                },
+            ],
+        };
+        let events = m.press(InputId(0));
+        // Had the wrap been answered at once, b would have been at 0, the
+        // pawl clear, and b nudged twice.
+        assert_eq!(m.wheels[1].pos, 1);
+        assert_eq!(events.last(), Some(&Event::Blocked { notch: guard }));
+    }
+
     #[test]
     fn a_cascade_that_never_settles_jams() {
         // A two-place wheel whose wrap winds it round again, for ever.

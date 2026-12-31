@@ -160,6 +160,23 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_guarantee_stays_broken() {
+        let mut s = Session::new(level());
+        s.press(COIN);
+        for _ in 0..GLOBE_HOLDS {
+            s.press(KNOB);
+        }
+        // Coins fed to an empty machine are spent, but they buy nothing back.
+        for _ in 0..30 {
+            s.press(COIN);
+            assert_eq!(s.verdict(), Verdict::Falsified { cost: 1 });
+        }
+        assert_eq!(s.presses(COIN), 31);
+        s.reset();
+        assert_eq!(s.verdict(), Verdict::Open);
+    }
+
+    #[test]
     fn one_coin_is_the_least() {
         let (cost, tape) = cheapest(&level()).expect("the globe can be emptied");
         assert_eq!((cost, tape.len()), (1, 11));
