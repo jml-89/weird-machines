@@ -1,12 +1,15 @@
-//! The gumball vendor as the player sees it. The kernel has already decided
-//! what happened; this plays its events back at a pace the eye and ear can
-//! follow, and draws whatever has been played so far.
+//! A machine as the player sees it. The kernel has already decided what
+//! happened; this plays its events back at a pace the eye and ear can follow,
+//! and draws whatever has been played so far.
+//!
+//! Nothing here is particular to one machine. Dials, pawls and controls are
+//! laid out from the machine's own table; the only thing taken on trust is an
+//! input's name, which picks how its control is drawn.
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
-use wm_kernel::gumball::{COIN, CREDIT_PLACES, GLOBE_HOLDS, KNOB};
-use wm_kernel::{Dir, Event, InputId, Session, Verdict};
+use wm_kernel::{Event, HopperId, InputId, Level, Notch, Session, Trigger, Verdict};
 
 use crate::audio::{Audio, Sound};
 use crate::gfx::{alpha, rgb, Gfx, Rgba, Xf};
@@ -15,6 +18,8 @@ use crate::gfx::{alpha, rgb, Gfx, Rgba, Xf};
 pub enum Action {
     Input(InputId),
     Reset,
+    /// Put this machine, counted from 0, on the stage.
+    Level(usize),
 }
 
 const BACKDROP: Rgba = rgb(0x1f1c15);
@@ -45,79 +50,207 @@ const BALLS: [Rgba; 6] = [
 ];
 
 // Where things are on the stage.
-const MACHINE_X: f32 = 380.0;
-const GLOBE: (f32, f32, f32) = (MACHINE_X, 160.0, 125.0);
-const DIAL: (f32, f32, f32) = (MACHINE_X, 424.0, 76.0);
-const SLOT: (f32, f32, f32, f32) = (272.0, 524.0, 56.0, 56.0);
-const KNOB_AT: (f32, f32, f32) = (460.0, 552.0, 30.0);
+const MACHINE_X: f32 = 310.0;
+const GLOBE: (f32, f32, f32) = (MACHINE_X, 160.0, 118.0);
+/// The strip of the body the dials share, left edge and width.
+const DIALS: (f32, f32) = (125.0, 370.0);
+const DIAL_Y: f32 = 424.0;
+const DIAL_MAX_R: f32 = 76.0;
+/// How far outside the rim a pawl's pivot sits.
+const PAWL_REACH: f32 = 40.0;
+const CONTROL_Y: f32 = 552.0;
+const SLOT_X: f32 = 178.0;
+const KNOB_X: f32 = 410.0;
+const LEVER_X: f32 = 478.0;
+const KNOB_R: f32 = 30.0;
 const CHUTE: (f32, f32) = (MACHINE_X, 556.0);
-const TRAY_Y: f32 = 662.0;
-const PAPER: (f32, f32, f32, f32) = (800.0, 36.0, 444.0, 648.0);
+const TRAY: (f32, f32, f32, f32) = (100.0, 636.0, 420.0, 50.0);
+const TRAY_R: f32 = 15.0;
+
+const PAPER: (f32, f32, f32, f32) = (590.0, 36.0, 654.0, 648.0);
 const PAPER_PAD: f32 = 26.0;
-const PAPER_COLS: usize = 32;
-const RESET: (f32, f32, f32, f32) = (826.0, 628.0, 132.0, 34.0);
+const PAPER_X: f32 = PAPER.0 + PAPER_PAD;
+const PAPER_INNER: f32 = PAPER.2 - 2.0 * PAPER_PAD;
+const PAPER_COLS: usize = 50;
+const LINE: f32 = 20.0;
+/// The ledger: a rule, one row of figures, two lines of tape.
+#[cfg(test)]
+const LEDGER_H: f32 = 84.0;
+const TAPE_LINES: usize = 2;
+/// The bottom row of the paper: reset on the left, the stamp beside it.
+const FOOT_Y: f32 = PAPER.1 + 598.0;
+const RESET: (f32, f32, f32, f32) = (PAPER_X, FOOT_Y, 132.0, 34.0);
+const STAMP: (f32, f32, f32, f32) = (PAPER_X + 148.0, FOOT_Y, PAPER_INNER - 148.0, 34.0);
+const TAB: (f32, f32) = (124.0, 30.0);
 
 const FALL_SECS: f32 = 0.45;
 
-/// Where each gumball rests in the globe, bottom row first, relative to the
-/// globe's centre. The last one listed is the first to go.
-const PILE: [(f32, f32); GLOBE_HOLDS as usize] = [
-    (-63.0, 76.0),
-    (-21.0, 76.0),
-    (21.0, 76.0),
-    (63.0, 76.0),
-    (-42.0, 39.6),
-    (0.0, 39.6),
-    (42.0, 39.6),
-    (-21.0, 3.2),
-    (21.0, 3.2),
-    (0.0, -33.2),
-];
+fn tab_rect(i: usize, count: usize) -> (f32, f32, f32, f32) {
+    let right = PAPER_X + PAPER_INNER;
+    let x = right - (count - i) as f32 * (TAB.0 + 10.0) + 10.0;
+    (x, PAPER.1 + PAPER_PAD - 6.0, TAB.0, TAB.1)
+}
 
-fn tray_slot(i: u32) -> (f32, f32) {
-    (200.0 + i as f32 * 40.0, TRAY_Y)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Slot,
+    Knob,
+    Lever,
+}
+
+/// One of the machine's inputs, as something to press.
+struct Control {
+    input: InputId,
+    name: &'static str,
+    kind: Kind,
+    /// A knob's angle, eased towards `goal`. A lever's pull, and a coin's way
+    /// into its slot, both fading from 1 to 0.
+    at: f32,
+    goal: f32,
+    /// Fades from 1 to 0 after a pawl refuses this control.
+    shake: f32,
+}
+
+impl Control {
+    fn hit(&self, x: f32, y: f32) -> bool {
+        let inside =
+            |cx: f32, hw: f32, hh: f32| (x - cx).abs() <= hw && (y - CONTROL_Y).abs() <= hh;
+        match self.kind {
+            Kind::Slot => inside(SLOT_X, 36.0, 36.0),
+            Kind::Knob => (x - KNOB_X).hypot(y - CONTROL_Y) <= KNOB_R + 12.0,
+            Kind::Lever => inside(LEVER_X, 22.0, 46.0),
+        }
+    }
+}
+
+struct Dial {
+    name: &'static str,
+    size: u8,
+    cx: f32,
+    r: f32,
+    /// The wheel's position counted in clicks without wrapping, so the drawn
+    /// wheel turns the way the mechanism did.
+    goal: f32,
+    at: f32,
+    /// Fades from 1 to 0 after the wheel wraps.
+    glow: f32,
+}
+
+struct Pawl {
+    notch: Notch,
+    /// The initial of the input it locks.
+    owner: char,
+    /// Fades from 1 to 0 after it stops a linkage.
+    flash: f32,
+}
+
+/// One line of the paper's fixed text.
+struct Line {
+    y: f32,
+    scale: f32,
+    colour: Rgba,
+    text: String,
 }
 
 pub struct View {
+    index: usize,
+    count: usize,
+    dials: Vec<Dial>,
+    pawls: Vec<Pawl>,
+    controls: Vec<Control>,
+    /// The control whose press is being played back.
+    current: Option<usize>,
+    hopper: HopperId,
+    holds: u32,
+    paper: Vec<Line>,
+    ledger_y: f32,
+
     queue: VecDeque<Event>,
     /// Seconds until the next queued event is played.
     wait: f32,
-    /// The credit wheel's position counted in clicks without wrapping, so the
-    /// drawn wheel turns the way the mechanism did.
-    credit_goal: f32,
-    credit: f32,
     in_globe: u32,
     in_tray: u32,
-    /// Progress, 0 to 1, of the gumball on its way to the tray.
-    falling: Option<f32>,
-    /// Progress, 0 to 1, of the coin going into the slot.
-    coin: Option<f32>,
-    knob_goal: f32,
-    knob: f32,
-    /// These three fade from 1 to 0 after the thing they mark.
-    knob_shake: f32,
-    wrap_glow: f32,
-    pawl_flash: f32,
+    /// Progress, 0 to 1, of each gumball on its way to the tray, oldest first.
+    falling: VecDeque<f32>,
     verdict: Verdict,
     clock: f32,
 }
 
 impl View {
-    pub fn new() -> View {
+    /// A view of `level`, which is number `index` of `count`.
+    pub fn new(level: &Level, index: usize, count: usize) -> View {
+        let machine = &level.machine;
+
+        let n = machine.wheels.len() as f32;
+        let room = DIALS.1 / n;
+        let r = (room / 2.0 - 36.0).min(DIAL_MAX_R);
+        // A dial and the pawls on its right, centred together in their room.
+        let spare = room - (2.0 * r + 9.0 + PAWL_REACH + 9.0);
+        let dials = machine
+            .wheels
+            .iter()
+            .enumerate()
+            .map(|(i, w)| Dial {
+                name: w.name,
+                size: w.size,
+                cx: DIALS.0 + room * i as f32 + spare / 2.0 + 9.0 + r,
+                r,
+                goal: w.pos as f32,
+                at: w.pos as f32,
+                glow: 0.0,
+            })
+            .collect();
+
+        let mut pawls = Vec::new();
+        for linkage in &machine.linkages {
+            let owner = match linkage.trigger {
+                Trigger::Input(input) => initial(machine.inputs[input.0]),
+                Trigger::Wrap { .. } => ' ',
+            };
+            pawls.extend(linkage.pawls.iter().map(|&notch| Pawl {
+                notch,
+                owner,
+                flash: 0.0,
+            }));
+        }
+
+        let controls = machine
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(i, &name)| Control {
+                input: InputId(i),
+                name,
+                kind: match name {
+                    "COIN" => Kind::Slot,
+                    "KNOB" => Kind::Knob,
+                    _ => Kind::Lever,
+                },
+                at: 0.0,
+                goal: 0.0,
+                shake: 0.0,
+            })
+            .collect();
+
+        let hopper = level.claim.hopper;
+        let holds = machine.hopper(hopper).count;
+        let (paper, ledger_y) = paper(level);
         View {
+            index,
+            count,
+            dials,
+            pawls,
+            controls,
+            current: None,
+            hopper,
+            holds,
+            paper,
+            ledger_y,
             queue: VecDeque::new(),
             wait: 0.0,
-            credit_goal: 0.0,
-            credit: 0.0,
-            in_globe: GLOBE_HOLDS,
+            in_globe: holds,
             in_tray: 0,
-            falling: None,
-            coin: None,
-            knob_goal: 0.0,
-            knob: 0.0,
-            knob_shake: 0.0,
-            wrap_glow: 0.0,
-            pawl_flash: 0.0,
+            falling: VecDeque::new(),
             verdict: Verdict::Open,
             clock: 0.0,
         }
@@ -129,18 +262,40 @@ impl View {
 
     /// Which control, if any, is at this point of the stage.
     pub fn hit(&self, x: f32, y: f32) -> Option<Action> {
-        let inside = |(rx, ry, rw, rh): (f32, f32, f32, f32), pad: f32| {
-            x >= rx - pad && x <= rx + rw + pad && y >= ry - pad && y <= ry + rh + pad
+        let inside = |(rx, ry, rw, rh): (f32, f32, f32, f32)| {
+            x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
         };
-        let (kx, ky, kr) = KNOB_AT;
-        if inside(SLOT, 8.0) {
-            Some(Action::Input(COIN))
-        } else if (x - kx).hypot(y - ky) <= kr + 12.0 {
-            Some(Action::Input(KNOB))
-        } else if inside(RESET, 0.0) {
+        if let Some(c) = self.controls.iter().find(|c| c.hit(x, y)) {
+            Some(Action::Input(c.input))
+        } else if inside(RESET) {
             Some(Action::Reset)
         } else {
-            None
+            (0..self.count)
+                .find(|&i| inside(tab_rect(i, self.count)))
+                .map(Action::Level)
+        }
+    }
+
+    /// What this key does: an input's initial works it, R resets, a digit
+    /// picks a machine, and the space bar turns the knob.
+    pub fn key(&self, key: &str) -> Option<Action> {
+        let mut chars = key.chars();
+        let (Some(c), None) = (chars.next(), chars.next()) else {
+            return None;
+        };
+        let c = c.to_ascii_uppercase();
+        let knob = |k: &&Control| c == ' ' && k.kind == Kind::Knob;
+        if let Some(control) = self
+            .controls
+            .iter()
+            .find(|k| initial(k.name) == c || knob(k))
+        {
+            Some(Action::Input(control.input))
+        } else if c == 'R' {
+            Some(Action::Reset)
+        } else {
+            let n = c.to_digit(10)? as usize;
+            (1..=self.count).contains(&n).then(|| Action::Level(n - 1))
         }
     }
 
@@ -149,8 +304,8 @@ impl View {
 
         // Catch up faster when the player is ahead of the playback.
         let pace = match self.queue.len() {
-            0..=4 => 1.0,
-            5..=12 => 1.8,
+            0..=6 => 1.0,
+            7..=14 => 1.8,
             _ => 3.5,
         };
         self.wait -= dt * pace;
@@ -165,23 +320,32 @@ impl View {
         }
 
         let ease = |rate: f32| 1.0 - (-dt * rate).exp();
-        self.credit += (self.credit_goal - self.credit) * ease(26.0);
-        self.knob += (self.knob_goal - self.knob) * ease(14.0);
-        self.knob_shake = (self.knob_shake - dt / 0.3).max(0.0);
-        self.wrap_glow = (self.wrap_glow - dt / 0.9).max(0.0);
-        self.pawl_flash = (self.pawl_flash - dt / 0.4).max(0.0);
-        self.coin = self.coin.map(|t| t + dt / 0.18).filter(|&t| t < 1.0);
-        if let Some(t) = self.falling {
-            let t = t + dt * pace / FALL_SECS;
-            if t < 1.0 {
-                self.falling = Some(t);
-            } else {
-                self.land();
+        let fade = |v: &mut f32, secs: f32| *v = (*v - dt / secs).max(0.0);
+        for d in &mut self.dials {
+            d.at += (d.goal - d.at) * ease(26.0);
+            fade(&mut d.glow, 0.9);
+        }
+        for p in &mut self.pawls {
+            fade(&mut p.flash, 0.4);
+        }
+        for c in &mut self.controls {
+            fade(&mut c.shake, 0.3);
+            match c.kind {
+                Kind::Slot => fade(&mut c.at, 0.18),
+                Kind::Knob => c.at += (c.goal - c.at) * ease(14.0),
+                Kind::Lever => fade(&mut c.at, 0.5),
             }
+        }
+        for t in &mut self.falling {
+            *t += dt * pace / FALL_SECS;
+        }
+        while self.falling.front().is_some_and(|&t| t >= 1.0) {
+            self.falling.pop_front();
+            self.in_tray += 1;
         }
 
         // Only pass judgement once everything the player did has been shown.
-        if self.queue.is_empty() && self.falling.is_none() {
+        if self.queue.is_empty() && self.falling.is_empty() {
             let verdict = session.verdict();
             if verdict != self.verdict {
                 self.verdict = verdict;
@@ -194,43 +358,43 @@ impl View {
         }
     }
 
-    fn land(&mut self) {
-        if self.falling.take().is_some() {
-            self.in_tray += 1;
-        }
-    }
-
     /// Show and sound one event; returns how long to dwell on it, in seconds.
     fn play(&mut self, event: Event, audio: &Audio) -> f32 {
         match event {
-            Event::Input { input } if input == COIN => {
-                self.coin = Some(0.0);
-                audio.play(Sound::Coin);
-                0.16
-            }
-            Event::Input { .. } => 0.0,
-            Event::Click { dir, .. } => {
-                let step = match dir {
-                    Dir::Forward => 1.0,
-                    Dir::Back => -1.0,
-                };
-                self.credit_goal += step;
-                // The knob is what winds the wheel back, so it turns with it.
-                if dir == Dir::Back {
-                    self.knob_goal += TAU / 4.0;
+            Event::Input { input } => {
+                self.current = self.controls.iter().position(|c| c.input == input);
+                match self.current.map(|i| &mut self.controls[i]) {
+                    Some(c) if c.kind == Kind::Slot => {
+                        c.at = 1.0;
+                        audio.play(Sound::Coin);
+                        0.16
+                    }
+                    _ => 0.0,
                 }
+            }
+            Event::Click { wheel, dir, .. } => {
+                if let Some(d) = self.dials.get_mut(wheel.0) {
+                    d.goal += match dir {
+                        wm_kernel::Dir::Forward => 1.0,
+                        wm_kernel::Dir::Back => -1.0,
+                    };
+                }
+                self.work();
                 audio.play(Sound::Tick(dir));
                 0.11
             }
-            Event::Wrap { .. } => {
-                self.wrap_glow = 1.0;
+            Event::Wrap { wheel, .. } => {
+                if let Some(d) = self.dials.get_mut(wheel.0) {
+                    d.glow = 1.0;
+                }
                 audio.play(Sound::Wrap);
                 0.0
             }
-            Event::Drop { remaining, .. } => {
-                self.land();
-                self.in_globe = remaining;
-                self.falling = Some(0.0);
+            Event::Drop { hopper, remaining } => {
+                if hopper == self.hopper {
+                    self.in_globe = remaining;
+                    self.falling.push_back(0.0);
+                }
                 audio.play(Sound::Drop);
                 0.28
             }
@@ -238,9 +402,13 @@ impl View {
                 audio.play(Sound::Hollow);
                 0.2
             }
-            Event::Blocked { .. } => {
-                self.knob_shake = 1.0;
-                self.pawl_flash = 1.0;
+            Event::Blocked { notch } => {
+                if let Some(i) = self.current {
+                    self.controls[i].shake = 1.0;
+                }
+                for p in self.pawls.iter_mut().filter(|p| p.notch == notch) {
+                    p.flash = 1.0;
+                }
                 audio.play(Sound::Blocked);
                 0.25
             }
@@ -251,21 +419,36 @@ impl View {
         }
     }
 
+    /// The control being played back moved a wheel: show it doing so.
+    fn work(&mut self) {
+        if let Some(c) = self.current.map(|i| &mut self.controls[i]) {
+            match c.kind {
+                Kind::Knob => c.goal += TAU / 4.0,
+                Kind::Lever => c.at = 1.0,
+                Kind::Slot => {}
+            }
+        }
+    }
+
     pub fn draw(&self, g: &mut Gfx, session: &Session) {
         g.rect(0.0, 0.0, crate::gfx::STAGE_W, crate::gfx::STAGE_H, BACKDROP);
-        g.rect(130.0, 690.0, 500.0, 6.0, SHELF);
-        g.text_centred(
-            MACHINE_X,
-            702.0,
-            2.0,
-            HINT,
-            "C: COIN    K: KNOB    R: RESET",
-        );
+        g.rect(60.0, 690.0, 500.0, 6.0, SHELF);
+        let mut keys: Vec<String> = self
+            .controls
+            .iter()
+            .map(|c| format!("{}: {}", initial(c.name), c.name))
+            .collect();
+        keys.push("R: RESET".to_string());
+        g.text_centred(MACHINE_X, 702.0, 2.0, HINT, &keys.join("    "));
 
         self.draw_globe(g);
         self.draw_body(g);
-        self.draw_dial(g);
-        self.draw_controls(g);
+        for (i, dial) in self.dials.iter().enumerate() {
+            self.draw_dial(g, i, dial);
+        }
+        for control in &self.controls {
+            self.draw_control(g, control);
+        }
         self.draw_tray(g);
         self.draw_paper(g, session);
     }
@@ -275,48 +458,58 @@ impl View {
         g.rrect(cx - 30.0, cy - r - 14.0, 60.0, 22.0, 7.0, RED_DARK);
         g.circle(cx, cy, r + 4.0, GLASS_RIM);
         g.circle(cx, cy, r, GLASS);
-        for (i, (dx, dy)) in PILE.iter().enumerate().take(self.in_globe as usize) {
-            ball(g, cx + dx, cy + dy, 21.0, BALLS[i % BALLS.len()]);
+        let (pile, ball_r) = pile(self.holds, r);
+        for (i, (dx, dy)) in pile.iter().enumerate().take(self.in_globe as usize) {
+            ball(g, cx + dx, cy + dy, ball_r, BALLS[i % BALLS.len()]);
         }
         // A little shine on the glass.
-        g.circle(cx - 52.0, cy - 62.0, 26.0, alpha(WHITE, 0.07));
-        g.circle(cx - 60.0, cy - 70.0, 10.0, alpha(WHITE, 0.12));
+        g.circle(cx - 50.0, cy - 58.0, 25.0, alpha(WHITE, 0.07));
+        g.circle(cx - 57.0, cy - 66.0, 10.0, alpha(WHITE, 0.12));
     }
 
     fn draw_body(&self, g: &mut Gfx) {
         g.rrect(MACHINE_X - 80.0, 274.0, 160.0, 32.0, 8.0, BRASS_DARK);
         g.rrect(MACHINE_X - 74.0, 278.0, 148.0, 10.0, 5.0, BRASS);
-        g.rrect(MACHINE_X - 140.0, 298.0, 280.0, 302.0, 24.0, RED);
-        g.rrect(MACHINE_X - 175.0, 596.0, 350.0, 24.0, 6.0, STEEL);
+        g.rrect(MACHINE_X - 200.0, 298.0, 400.0, 302.0, 24.0, RED);
+        g.rrect(MACHINE_X - 235.0, 596.0, 470.0, 24.0, 6.0, STEEL);
+
+        let (cx, cy) = CHUTE;
+        g.rrect(cx - 28.0, cy - 28.0, 56.0, 52.0, 8.0, STEEL_DARK);
+        g.rect(cx - 22.0, cy - 22.0, 44.0, 3.0, STEEL);
     }
 
-    fn draw_dial(&self, g: &mut Gfx) {
-        let (cx, cy, r) = DIAL;
-        let places = CREDIT_PLACES as f32;
-        let turn = -self.credit * TAU / places;
+    fn draw_dial(&self, g: &mut Gfx, index: usize, dial: &Dial) {
+        let (cx, cy, r) = (dial.cx, DIAL_Y, dial.r);
+        let places = dial.size as f32;
+        let turn = -dial.at * TAU / places;
+        let big = r > 66.0;
 
-        g.text_centred(cx, 310.0, 2.0, CREAM, "CREDIT");
+        g.text_centred(cx, 310.0, 2.0, CREAM, dial.name);
         g.circle(cx, cy, r + 9.0, RED_DARK);
-        if self.wrap_glow > 0.0 {
-            g.circle(cx, cy, r + 9.0, alpha(ALARM, self.wrap_glow));
+        if dial.glow > 0.0 {
+            g.circle(cx, cy, r + 9.0, alpha(ALARM, dial.glow));
         }
         g.circle(cx, cy, r + 5.0, BRASS_DARK);
         g.circle(cx, cy, r, WHEEL);
 
         // The wheel's one notch. It sits a quarter turn on from the 0, so it
-        // meets the pawl, at three o'clock, exactly when 0 is under the pointer.
+        // is at three o'clock exactly when 0 is under the pointer.
         g.xf = Xf::pivot(cx, cy, turn + TAU / 4.0);
         g.rect(-8.0, -r - 1.0, 16.0, 13.0, INK);
-        for d in 0..CREDIT_PLACES {
+        let (digit_scale, digit_in, tick_in) = if big {
+            (3.0, 16.0, 44.0)
+        } else {
+            (2.0, 15.0, 36.0)
+        };
+        for d in 0..dial.size {
             g.xf = Xf::pivot(cx, cy, turn + d as f32 * TAU / places);
-            let digit = char::from(b'0' + d).to_string();
-            g.text_centred(0.0, -r + 16.0, 3.0, INK, &digit);
-            g.rect(-1.0, -r + 44.0, 2.0, 8.0, INK_SOFT);
+            g.text_centred(0.0, -r + digit_in, digit_scale, INK, &d.to_string());
+            g.rect(-1.0, -r + tick_in, 2.0, 7.0, INK_SOFT);
         }
         g.xf = Xf::IDENTITY;
 
-        g.circle(cx, cy, 15.0, BRASS_DARK);
-        g.circle(cx, cy, 6.0, INK);
+        g.circle(cx, cy, r * 0.2, BRASS_DARK);
+        g.circle(cx, cy, r * 0.08, INK);
         g.tri(
             (cx - 11.0, cy - r - 18.0),
             (cx + 11.0, cy - r - 18.0),
@@ -324,123 +517,144 @@ impl View {
             CREAM,
         );
 
-        // The pawl drops into the notch whenever the wheel rests at 0.
-        let nearest = self.credit.round();
-        let seated = (self.credit - nearest).abs() < 0.2 && nearest.rem_euclid(places) == 0.0;
-        let tip = if seated { cx + r - 10.0 } else { cx + r + 6.0 };
-        let colour = if self.pawl_flash > 0.0 {
-            mix(BRASS, ALARM, self.pawl_flash)
-        } else {
-            BRASS
-        };
-        g.rect(tip, cy - 5.0, cx + r + 44.0 - tip, 10.0, colour);
-        g.circle(cx + r + 44.0, cy, 8.0, BRASS_DARK);
-        g.text(cx + r + 14.0, cy + 14.0, 1.5, CREAM, "PAWL");
+        // A pawl for position k waits where the notch comes to rest at k, and
+        // drops into it whenever the wheel rests there.
+        let nearest = dial.at.round();
+        let resting = ((dial.at - nearest).abs() < 0.2).then(|| nearest.rem_euclid(places));
+        for pawl in self.pawls.iter().filter(|p| p.notch.wheel.0 == index) {
+            let angle = TAU / 4.0 - pawl.notch.at as f32 * TAU / places;
+            let seated = resting == Some(pawl.notch.at as f32);
+            let colour = mix(BRASS, ALARM, pawl.flash);
+            let pivot = r + PAWL_REACH;
+            let tip = if seated { r - 10.0 } else { r + 6.0 };
+            g.xf = Xf::pivot(cx, cy, angle);
+            g.rect(-5.0, -pivot, 10.0, pivot - tip, colour);
+            g.circle(0.0, -pivot, 9.0, BRASS_DARK);
+            g.xf = Xf::IDENTITY;
+            let (px, py) = (cx + pivot * angle.sin(), cy - pivot * angle.cos());
+            g.text_centred(px, py - 5.0, 1.5, CREAM, &pawl.owner.to_string());
+        }
     }
 
-    fn draw_controls(&self, g: &mut Gfx) {
-        let (sx, sy, sw, sh) = SLOT;
-        g.rrect(sx, sy, sw, sh, 8.0, BRASS_DARK);
-        g.rrect(sx + 4.0, sy + 4.0, sw - 8.0, sh - 8.0, 6.0, BRASS);
-        g.rect(sx + sw / 2.0 - 4.0, sy + 10.0, 8.0, sh - 20.0, STEEL_DARK);
-        g.text_centred(sx + sw / 2.0, sy + sh + 4.0, 1.5, CREAM, "COIN");
-        if let Some(t) = self.coin {
-            let y = sy - 34.0 + t * 58.0;
-            g.circle(sx + sw / 2.0, y, 13.0, alpha(BRASS_DARK, 1.0 - t * t));
-            g.circle(sx + sw / 2.0, y, 10.0, alpha(BRASS, 1.0 - t * t));
+    fn draw_control(&self, g: &mut Gfx, c: &Control) {
+        let y = CONTROL_Y;
+        let wobble = (self.clock * 60.0).sin() * c.shake;
+        match c.kind {
+            Kind::Slot => {
+                let (x, half) = (SLOT_X + wobble * 3.0, 28.0);
+                g.rrect(x - half, y - half, 56.0, 56.0, 8.0, BRASS_DARK);
+                g.rrect(x - half + 4.0, y - half + 4.0, 48.0, 48.0, 6.0, BRASS);
+                g.rect(x - 4.0, y - half + 10.0, 8.0, 36.0, STEEL_DARK);
+                g.text_centred(SLOT_X, y + half + 4.0, 1.5, CREAM, c.name);
+                if c.at > 0.0 {
+                    let t = 1.0 - c.at;
+                    let coin_y = y - half - 34.0 + t * 58.0;
+                    g.circle(x, coin_y, 13.0, alpha(BRASS_DARK, 1.0 - t * t));
+                    g.circle(x, coin_y, 10.0, alpha(BRASS, 1.0 - t * t));
+                }
+            }
+            Kind::Knob => {
+                let (x, r) = (KNOB_X, KNOB_R);
+                g.circle(x, y, r + 3.0, BRASS_DARK);
+                g.circle(x, y, r - 1.0, BRASS);
+                g.xf = Xf::pivot(x, y, c.at + wobble * 0.18);
+                g.rrect(-7.0, -r - 3.0, 14.0, 2.0 * r + 6.0, 6.0, STEEL_DARK);
+                g.xf = Xf::IDENTITY;
+                g.text_centred(x, y + r + 6.0, 1.5, CREAM, c.name);
+            }
+            Kind::Lever => {
+                let x = LEVER_X;
+                g.rrect(x - 9.0, y - 38.0, 18.0, 70.0, 9.0, STEEL_DARK);
+                // Pulled down smartly, let back up slowly.
+                let pull = c.at * c.at * (3.0 - 2.0 * c.at);
+                let handle = y - 27.0 + pull * 48.0 + wobble * 3.0;
+                g.rect(x - 3.0, y - 27.0, 6.0, handle - (y - 27.0), STEEL);
+                g.circle(x, handle, 14.0, BRASS_DARK);
+                g.circle(x, handle, 11.0, BRASS);
+                g.text_centred(x, y + 36.0, 1.5, CREAM, c.name);
+            }
         }
+    }
 
-        let (cx, cy) = CHUTE;
-        g.rrect(cx - 28.0, cy - 28.0, 56.0, 52.0, 8.0, STEEL_DARK);
-        g.rect(cx - 22.0, cy - 22.0, 44.0, 3.0, STEEL);
-
-        let (kx, ky, kr) = KNOB_AT;
-        let wobble = (self.clock * 60.0).sin() * 0.18 * self.knob_shake;
-        g.circle(kx, ky, kr + 3.0, BRASS_DARK);
-        g.circle(kx, ky, kr - 1.0, BRASS);
-        g.xf = Xf::pivot(kx, ky, self.knob + wobble);
-        g.rrect(-7.0, -kr - 3.0, 14.0, 2.0 * kr + 6.0, 6.0, STEEL_DARK);
-        g.xf = Xf::IDENTITY;
-        g.text_centred(kx, ky + kr + 6.0, 1.5, CREAM, "KNOB");
+    fn tray_slot(&self, i: u32) -> (f32, f32) {
+        let (x, y, w, h) = TRAY;
+        let step = ((w - 2.0 * TRAY_R - 16.0) / (self.holds.max(2) - 1) as f32).min(40.0);
+        (x + 8.0 + TRAY_R + i as f32 * step, y + h / 2.0 + 1.0)
     }
 
     fn draw_tray(&self, g: &mut Gfx) {
-        g.rrect(170.0, 636.0, 420.0, 50.0, 12.0, STEEL_DARK);
+        let (x, y, w, h) = TRAY;
+        g.rrect(x, y, w, h, 12.0, STEEL_DARK);
         // Gumballs leave the pile from the top, so the tray fills in that order.
-        let colour = |n: u32| BALLS[(GLOBE_HOLDS - 1 - n) as usize % BALLS.len()];
+        let colour = |n: u32| BALLS[(self.holds - 1 - n) as usize % BALLS.len()];
         for n in 0..self.in_tray {
-            let (x, y) = tray_slot(n);
-            ball(g, x, y, 15.0, colour(n));
+            let (bx, by) = self.tray_slot(n);
+            ball(g, bx, by, TRAY_R, colour(n));
         }
-        if let Some(t) = self.falling {
-            let (tx, ty) = tray_slot(self.in_tray);
+        for (k, &t) in self.falling.iter().enumerate() {
+            let n = self.in_tray + k as u32;
+            let (tx, ty) = self.tray_slot(n);
             let (cx, cy) = CHUTE;
             let drop = (t * 1.5).min(1.0);
-            let x = cx + (tx - cx) * t;
-            let y = cy + (ty - cy) * drop * drop;
-            ball(g, x, y, 15.0, colour(self.in_tray));
+            let bx = cx + (tx - cx) * t;
+            let by = cy + (ty - cy) * drop * drop;
+            ball(g, bx, by, TRAY_R, colour(n));
         }
     }
 
     fn draw_paper(&self, g: &mut Gfx, session: &Session) {
-        let level = session.level();
         let (px, py, pw, ph) = PAPER;
-        let x = px + PAPER_PAD;
-        let inner = pw - 2.0 * PAPER_PAD;
-        const LINE: f32 = 20.0;
+        let (x, inner) = (PAPER_X, PAPER_INNER);
 
         g.rrect(px + 6.0, py + 8.0, pw, ph, 10.0, alpha(rgb(0x000000), 0.35));
         g.rrect(px, py, pw, ph, 10.0, CREAM);
+        for line in &self.paper {
+            g.text(x, line.y, line.scale, line.colour, &line.text);
+        }
 
-        let mut y = py + PAPER_PAD;
-        g.text(x, y, 3.0, INK, "OPERATOR'S MANUAL");
-        y += 32.0;
-        g.text(x, y, 2.0, INK_SOFT, level.title);
-        y += 24.0;
-        g.rect(x, y, inner, 2.0, INK_SOFT);
-        y += 14.0;
-        for paragraph in level.manual {
-            for line in wrap(paragraph, PAPER_COLS) {
-                g.text(x, y, 2.0, INK, &line);
-                y += LINE;
-            }
-            y += 8.0;
+        // One tab for each machine; the one on the stage is inked in.
+        for i in 0..self.count {
+            let (tx, ty, tw, th) = tab_rect(i, self.count);
+            let (fill, ink) = if i == self.index {
+                (INK, CREAM)
+            } else {
+                (WHEEL, INK_SOFT)
+            };
+            g.rrect(tx, ty, tw, th, 6.0, fill);
+            let label = format!("MACHINE {}", i + 1);
+            g.text_centred(tx + tw / 2.0, ty + 8.0, 2.0, ink, &label);
         }
-        y += 6.0;
-        g.text(x, y, 2.0, ALARM, "GUARANTEE");
-        y += 22.0;
-        for line in wrap(level.claim.text, PAPER_COLS) {
-            g.text(x, y, 2.0, INK, &line);
-            y += LINE;
-        }
-        y += 6.0;
-        g.text(x, y, 2.0, ALARM, "PROVE IT WRONG.");
 
         // The ledger: what this attempt has cost so far.
-        let mut y = py + 400.0;
+        let mut y = self.ledger_y;
         g.rect(x, y, inner, 2.0, INK_SOFT);
         y += 14.0;
-        let coins = session.presses(COIN);
-        let out = GLOBE_HOLDS - self.in_globe;
-        let mut row = |g: &mut Gfx, label: &str, value: String| {
-            g.text(x, y, 2.0, INK, label);
-            let w = Gfx::text_width(&value, 2.0);
-            g.text(x + inner - w, y, 2.0, INK, &value);
-            y += 22.0;
-        };
-        row(g, "COINS SPENT", coins.to_string());
-        row(g, "GUMBALLS OUT", format!("{out} / {GLOBE_HOLDS}"));
-        y += 6.0;
-        g.text(x, y, 2.0, INK_SOFT, "TAPE");
-        y += LINE;
-        let tape: Vec<char> = session
-            .tape()
-            .iter()
-            .map(|i| initial(session.machine().inputs[i.0]))
+        let cost = session.level().claim.cost;
+        let spent = format!(
+            "{}S SPENT  {}",
+            session.machine().inputs[cost.0],
+            session.presses(cost)
+        );
+        g.text(x, y, 2.0, INK, &spent);
+        let out = format!(
+            "GUMBALLS OUT  {} / {}",
+            self.holds - self.in_globe,
+            self.holds
+        );
+        g.text(x + inner - Gfx::text_width(&out, 2.0), y, 2.0, INK, &out);
+        y += 26.0;
+        let tape: Vec<char> = "TAPE "
+            .chars()
+            .chain(
+                session
+                    .tape()
+                    .iter()
+                    .map(|i| initial(session.machine().inputs[i.0])),
+            )
             .collect();
-        // Keep the newest three lines' worth.
+        // Keep the newest lines.
         let lines: Vec<&[char]> = tape.chunks(PAPER_COLS).collect();
-        for line in lines.iter().skip(lines.len().saturating_sub(3)) {
+        for line in lines.iter().skip(lines.len().saturating_sub(TAPE_LINES)) {
             let text: String = line.iter().collect();
             g.text(x, y, 2.0, INK, &text);
             y += LINE;
@@ -450,21 +664,86 @@ impl View {
             Verdict::Open => None,
             Verdict::Falsified { cost } => Some((
                 ALARM,
-                format!("BROKEN: {GLOBE_HOLDS} GUMBALLS FOR {}", coin_count(cost)),
+                format!("BROKEN: {} GUMBALLS FOR {}", self.holds, coin_count(cost)),
             )),
             Verdict::Upheld { cost } => {
                 Some((GOOD, format!("HOLDS: {}, AS PROMISED", coin_count(cost))))
             }
         };
         if let Some((colour, text)) = stamp {
-            g.rrect(x - 8.0, py + 548.0, inner + 16.0, 36.0, 6.0, colour);
-            g.text_centred(x + inner / 2.0, py + 559.0, 2.0, CREAM, &text);
+            let (sx, sy, sw, sh) = STAMP;
+            g.rrect(sx, sy, sw, sh, 6.0, colour);
+            g.text_centred(sx + sw / 2.0, sy + 10.0, 2.0, CREAM, &text);
         }
 
         let (rx, ry, rw, rh) = RESET;
         g.rrect(rx, ry, rw, rh, 6.0, INK);
         g.text_centred(rx + rw / 2.0, ry + 10.0, 2.0, CREAM, "RESET (R)");
     }
+}
+
+/// The paper's fixed text for this level, and where the ledger starts under it.
+fn paper(level: &Level) -> (Vec<Line>, f32) {
+    let mut lines = Vec::new();
+    let mut y = PAPER.1 + PAPER_PAD;
+    let mut put = |y: f32, scale: f32, colour: Rgba, text: &str| {
+        lines.push(Line {
+            y,
+            scale,
+            colour,
+            text: text.to_string(),
+        })
+    };
+
+    put(y, 3.0, INK, "OPERATOR'S MANUAL");
+    y += 32.0;
+    put(y, 2.0, INK_SOFT, level.title);
+    y += 24.0;
+    for paragraph in level.manual {
+        y += 8.0;
+        for line in wrap(paragraph, PAPER_COLS) {
+            put(y, 2.0, INK, &line);
+            y += LINE;
+        }
+    }
+    y += 12.0;
+    put(y, 2.0, ALARM, "GUARANTEE");
+    y += 22.0;
+    for line in wrap(level.claim.text, PAPER_COLS) {
+        put(y, 2.0, INK, &line);
+        y += LINE;
+    }
+    y += 6.0;
+    put(y, 2.0, ALARM, "PROVE IT WRONG.");
+    y += LINE + 16.0;
+    (lines, y)
+}
+
+/// Where each of `n` gumballs rests in a globe of radius `globe_r`, relative
+/// to its centre, and how big they are. Bottom row first: the last one listed
+/// is the first to go.
+fn pile(n: u32, globe_r: f32) -> (Vec<(f32, f32)>, f32) {
+    // The smallest triangle of rows that holds them all.
+    let mut base = 1;
+    while base * (base + 1) / 2 < n {
+        base += 1;
+    }
+    let r = (globe_r * 0.8 / base as f32).min(21.0);
+    let reach = globe_r - r - 2.0;
+    let half = (base - 1) as f32 * r;
+    let bottom = (reach * reach - half * half).sqrt();
+
+    let mut spots = Vec::with_capacity(n as usize);
+    let mut left = n;
+    for row in 0..base {
+        let here = (base - row).min(left);
+        for i in 0..here {
+            let dx = (2.0 * i as f32 - (here - 1) as f32) * r;
+            spots.push((dx, bottom - row as f32 * r * 3f32.sqrt()));
+        }
+        left -= here;
+    }
+    (spots, r)
 }
 
 fn ball(g: &mut Gfx, x: f32, y: f32, r: f32, colour: Rgba) {
@@ -510,30 +789,127 @@ fn wrap(text: &str, cols: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wm_kernel::{gumball, gumball11, levels};
+
+    fn views() -> Vec<View> {
+        let levels = levels();
+        levels
+            .iter()
+            .enumerate()
+            .map(|(i, level)| View::new(level, i, levels.len()))
+            .collect()
+    }
 
     #[test]
     fn wrap_breaks_at_spaces_and_keeps_every_word() {
         let lines = wrap("EACH COIN ADVANCES THE CREDIT WHEEL ONE PLACE.", 32);
         assert_eq!(lines, ["EACH COIN ADVANCES THE CREDIT", "WHEEL ONE PLACE."]);
-        assert!(lines.iter().all(|l| l.len() <= 32));
     }
 
     #[test]
-    fn the_manual_fits_the_paper() {
-        let level = wm_kernel::gumball::level();
-        for text in level.manual.iter().chain([&level.claim.text]) {
-            for line in wrap(text, PAPER_COLS) {
-                assert!(line.len() <= PAPER_COLS, "{line}");
+    fn every_manual_fits_its_paper() {
+        for (view, level) in views().iter().zip(levels()) {
+            for line in &view.paper {
+                let width = Gfx::text_width(&line.text, line.scale);
+                assert!(width <= PAPER_INNER, "{}: {}", level.title, line.text);
+            }
+            let room = FOOT_Y - 10.0;
+            assert!(view.ledger_y + LEDGER_H <= room, "{}", level.title);
+        }
+    }
+
+    #[test]
+    fn the_title_clears_the_tabs() {
+        let count = levels().len();
+        let title = PAPER_X + Gfx::text_width("OPERATOR'S MANUAL", 3.0);
+        assert!(title < tab_rect(0, count).0);
+        let (x, _, w, _) = tab_rect(count - 1, count);
+        assert_eq!(x + w, PAPER_X + PAPER_INNER);
+    }
+
+    #[test]
+    fn dials_and_their_pawls_stay_on_the_body() {
+        for view in views() {
+            let mut right = MACHINE_X - 200.0;
+            for dial in &view.dials {
+                assert!(dial.cx - dial.r - 9.0 >= right, "{} overlaps", dial.name);
+                right = dial.cx + dial.r + PAWL_REACH + 9.0;
+            }
+            assert!(right <= MACHINE_X + 200.0);
+        }
+    }
+
+    #[test]
+    fn every_gumball_rests_inside_the_globe() {
+        for n in [1, 10, 12, 15] {
+            let (spots, r) = pile(n, GLOBE.2);
+            assert_eq!(spots.len(), n as usize);
+            for (dx, dy) in spots {
+                assert!(dx.hypot(dy) + r <= GLOBE.2, "{n} gumballs");
             }
         }
     }
 
     #[test]
     fn controls_are_where_they_are_drawn() {
-        let view = View::new();
-        assert_eq!(view.hit(300.0, 552.0), Some(Action::Input(COIN)));
-        assert_eq!(view.hit(460.0, 552.0), Some(Action::Input(KNOB)));
-        assert_eq!(view.hit(880.0, 645.0), Some(Action::Reset));
-        assert_eq!(view.hit(380.0, 160.0), None);
+        let [first, second] = &views()[..] else {
+            panic!("two machines")
+        };
+        assert_eq!(
+            first.hit(SLOT_X, CONTROL_Y),
+            Some(Action::Input(gumball::COIN))
+        );
+        assert_eq!(
+            first.hit(KNOB_X, CONTROL_Y),
+            Some(Action::Input(gumball::KNOB))
+        );
+        assert_eq!(first.hit(LEVER_X, CONTROL_Y), None);
+        assert_eq!(
+            second.hit(LEVER_X, CONTROL_Y),
+            Some(Action::Input(gumball11::LEVER))
+        );
+        assert_eq!(
+            first.hit(RESET.0 + 10.0, RESET.1 + 10.0),
+            Some(Action::Reset)
+        );
+        let (x, y, ..) = tab_rect(1, 2);
+        assert_eq!(first.hit(x + 10.0, y + 10.0), Some(Action::Level(1)));
+        assert_eq!(first.hit(GLOBE.0, GLOBE.1), None);
+    }
+
+    #[test]
+    fn keys_follow_the_machine() {
+        let [first, second] = &views()[..] else {
+            panic!("two machines")
+        };
+        assert_eq!(first.key("c"), Some(Action::Input(gumball::COIN)));
+        assert_eq!(first.key(" "), Some(Action::Input(gumball::KNOB)));
+        assert_eq!(first.key("l"), None);
+        assert_eq!(second.key("L"), Some(Action::Input(gumball11::LEVER)));
+        assert_eq!(second.key("r"), Some(Action::Reset));
+        assert_eq!(second.key("1"), Some(Action::Level(0)));
+        assert_eq!(second.key("3"), None);
+        assert_eq!(second.key("Shift"), None);
+    }
+
+    #[test]
+    fn a_handful_falls_one_gumball_at_a_time() {
+        let mut session = Session::new(gumball11::level());
+        let mut view = View::new(session.level(), 1, 2);
+        let audio = Audio::default();
+        for c in "CKCL".chars() {
+            let Some(Action::Input(input)) = view.key(&c.to_string()) else {
+                panic!("an input key")
+            };
+            view.enqueue(session.press(input));
+        }
+        let mut most_in_flight = 0;
+        for _ in 0..2000 {
+            view.update(0.01, &audio, &session);
+            most_in_flight = most_in_flight.max(view.falling.len());
+        }
+        assert!(most_in_flight > 1);
+        assert_eq!((view.in_globe, view.in_tray), (6, 6));
+        assert_eq!(view.dials[1].goal, 0.0);
     }
 }

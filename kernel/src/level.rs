@@ -88,3 +88,46 @@ impl Session {
         }
     }
 }
+
+/// The fewest workings of the claim's cost input that empty its hopper, and a
+/// shortest tape that does it for that many. `None` if nothing empties it.
+#[cfg(test)]
+pub(crate) fn cheapest(level: &Level) -> Option<(u32, Vec<InputId>)> {
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashMap};
+
+    let key = |m: &Machine| -> (Vec<u8>, Vec<u32>) {
+        (
+            m.wheels.iter().map(|w| w.pos).collect(),
+            m.hoppers.iter().map(|h| h.count).collect(),
+        )
+    };
+    let claim = &level.claim;
+    let mut nodes = vec![(level.machine.clone(), Vec::new())];
+    let mut best = HashMap::from([(key(&level.machine), (0u32, 0usize))]);
+    let mut heap = BinaryHeap::from([Reverse((0u32, 0usize, 0usize))]);
+
+    while let Some(Reverse((cost, len, node))) = heap.pop() {
+        let (machine, tape) = nodes[node].clone();
+        if machine.hopper(claim.hopper).count == 0 {
+            return Some((cost, tape));
+        }
+        if best[&key(&machine)] < (cost, len) {
+            continue;
+        }
+        for input in (0..machine.inputs.len()).map(InputId) {
+            let mut next = machine.clone();
+            next.press(input);
+            let reached = (cost + u32::from(input == claim.cost), len + 1);
+            let seen = best.entry(key(&next)).or_insert((u32::MAX, usize::MAX));
+            if reached < *seen {
+                *seen = reached;
+                let mut tape = tape.clone();
+                tape.push(input);
+                nodes.push((next, tape));
+                heap.push(Reverse((reached.0, reached.1, nodes.len() - 1)));
+            }
+        }
+    }
+    None
+}

@@ -11,8 +11,7 @@ use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, KeyboardEvent, MouseEvent, Window};
-use wm_kernel::gumball::{self, COIN, KNOB};
-use wm_kernel::Session;
+use wm_kernel::{Level, Session};
 
 use audio::Audio;
 use gfx::{rgb, Fit, Gfx};
@@ -25,6 +24,9 @@ struct App {
     canvas: HtmlCanvasElement,
     gfx: Gfx,
     audio: Audio,
+    levels: Vec<Level>,
+    /// Which of `levels` is on the stage.
+    index: usize,
     session: Session,
     view: View,
     last_frame: Option<f64>,
@@ -38,11 +40,16 @@ impl App {
                 let events = self.session.press(input);
                 self.view.enqueue(events);
             }
-            Action::Reset => {
-                self.session.reset();
-                self.view = View::new();
-            }
+            Action::Reset => self.load(self.index),
+            Action::Level(index) => self.load(index),
         }
+    }
+
+    /// Put a fresh copy of this machine on the stage.
+    fn load(&mut self, index: usize) {
+        self.index = index;
+        self.session = Session::new(self.levels[index].clone());
+        self.view = View::new(&self.levels[index], index, self.levels.len());
     }
 
     fn click(&mut self, x: f32, y: f32) {
@@ -57,13 +64,9 @@ impl App {
     }
 
     fn key(&mut self, key: &str) {
-        let action = match key.to_ascii_lowercase().as_str() {
-            "c" => Action::Input(COIN),
-            "k" | " " => Action::Input(KNOB),
-            "r" => Action::Reset,
-            _ => return,
-        };
-        self.act(action);
+        if let Some(action) = self.view.key(key) {
+            self.act(action);
+        }
     }
 
     fn frame(&mut self, now_ms: f64) {
@@ -98,13 +101,16 @@ fn run() -> Result<(), JsValue> {
         .ok_or("no #stage canvas")?
         .dyn_into()?;
 
+    let levels = wm_kernel::levels();
     let app = Rc::new(RefCell::new(App {
         gfx: Gfx::new(&canvas)?,
         window: window.clone(),
         canvas: canvas.clone(),
         audio: Audio::default(),
-        session: Session::new(gumball::level()),
-        view: View::new(),
+        session: Session::new(levels[0].clone()),
+        view: View::new(&levels[0], 0, levels.len()),
+        levels,
+        index: 0,
         last_frame: None,
     }));
 
