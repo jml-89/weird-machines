@@ -230,6 +230,50 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_guarantee_stays_broken() {
+        let mut s = Session::new(level());
+        run(&mut s, "CKCLCKCL");
+        run(&mut s, &"C".repeat(40));
+        assert_eq!(s.verdict(), Verdict::Falsified { cost: 4 });
+    }
+
+    /// The manual's price is right for the knob alone: the lever is what
+    /// breaks it.
+    #[test]
+    fn without_the_lever_the_guarantee_holds() {
+        let mut l = level();
+        l.machine
+            .linkages
+            .retain(|k| k.trigger != Trigger::Input(LEVER));
+        assert_eq!(cheapest(&l).map(|(cost, _)| cost), Some(l.claim.claimed));
+    }
+
+    /// And the lever is honest without the carry to feed it.
+    #[test]
+    fn without_the_carry_the_guarantee_holds() {
+        let mut l = level();
+        l.machine
+            .linkages
+            .retain(|k| !matches!(k.trigger, Trigger::Wrap { .. }));
+        assert_eq!(cheapest(&l).map(|(cost, _)| cost), Some(l.claim.claimed));
+    }
+
+    /// Take the second pawl away and this is No. 10 again.
+    #[test]
+    fn without_the_second_pawl_one_coin_is_enough() {
+        let mut l = level();
+        for k in &mut l.machine.linkages {
+            k.pawls.retain(|n| {
+                *n != Notch {
+                    wheel: UNITS,
+                    at: PLACES - 1,
+                }
+            });
+        }
+        assert_eq!(cheapest(&l).map(|(cost, _)| cost), Some(1));
+    }
+
+    #[test]
     fn a_lever_pulled_on_a_nearly_empty_globe_comes_up_short() {
         let mut s = Session::new(level());
         run(&mut s, "CKCLCKC");

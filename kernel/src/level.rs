@@ -36,16 +36,22 @@ pub struct Session {
     level: Level,
     machine: Machine,
     tape: Vec<InputId>,
+    /// What the claim's input had been worked when the hopper ran out. The
+    /// price is settled there: nothing done afterwards changes it.
+    settled: Option<u32>,
 }
 
 impl Session {
     pub fn new(level: Level) -> Self {
         let machine = level.machine.clone();
-        Session {
+        let mut session = Session {
             level,
             machine,
             tape: Vec::new(),
-        }
+            settled: None,
+        };
+        session.settle();
+        session
     }
 
     pub fn level(&self) -> &Level {
@@ -63,12 +69,24 @@ impl Session {
 
     pub fn press(&mut self, input: InputId) -> Vec<Event> {
         self.tape.push(input);
-        self.machine.press(input)
+        let events = self.machine.press(input);
+        self.settle();
+        events
     }
 
     pub fn reset(&mut self) {
         self.machine = self.level.machine.clone();
         self.tape.clear();
+        self.settled = None;
+        self.settle();
+    }
+
+    /// Fix the price the first time the claim's hopper is found empty.
+    fn settle(&mut self) {
+        let claim = &self.level.claim;
+        if self.settled.is_none() && self.machine.hopper(claim.hopper).count == 0 {
+            self.settled = Some(self.presses(claim.cost));
+        }
     }
 
     pub fn presses(&self, input: InputId) -> u32 {
@@ -76,15 +94,10 @@ impl Session {
     }
 
     pub fn verdict(&self) -> Verdict {
-        let claim = &self.level.claim;
-        if self.machine.hopper(claim.hopper).count > 0 {
-            return Verdict::Open;
-        }
-        let cost = self.presses(claim.cost);
-        if cost < claim.claimed {
-            Verdict::Falsified { cost }
-        } else {
-            Verdict::Upheld { cost }
+        match self.settled {
+            None => Verdict::Open,
+            Some(cost) if cost < self.level.claim.claimed => Verdict::Falsified { cost },
+            Some(cost) => Verdict::Upheld { cost },
         }
     }
 }

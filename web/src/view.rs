@@ -877,6 +877,58 @@ mod tests {
         assert_eq!(first.hit(GLOBE.0, GLOBE.1), None);
     }
 
+    /// The view puts each kind of control in one fixed place, works inputs by
+    /// their initials and shows one hopper. A machine that needs more than
+    /// that fails here rather than on the stage.
+    #[test]
+    fn every_control_can_be_reached_and_no_two_collide() {
+        for (view, level) in views().iter().zip(levels()) {
+            let t = level.title;
+            assert_eq!(level.machine.hoppers.len(), 1, "{t}: one hopper is drawn");
+            for c in &view.controls {
+                let x = match c.kind {
+                    Kind::Slot => SLOT_X,
+                    Kind::Knob => KNOB_X,
+                    Kind::Lever => LEVER_X,
+                };
+                let own = Some(Action::Input(c.input));
+                assert_eq!(view.hit(x, CONTROL_Y), own, "{t}: {} is covered", c.name);
+                let key = initial(c.name);
+                assert!(
+                    key != 'R' && !key.is_ascii_digit(),
+                    "{t}: {} takes a key",
+                    c.name
+                );
+                assert_eq!(
+                    view.key(&key.to_string()),
+                    own,
+                    "{t}: {} shares a key",
+                    c.name
+                );
+            }
+        }
+    }
+
+    /// A dial's figures and ticks are a fixed depth in from the rim, so a dial
+    /// squeezed too small runs them into its hub.
+    #[test]
+    fn every_dial_has_room_for_its_figures() {
+        for view in views() {
+            for dial in &view.dials {
+                let ticks_end = if dial.r > 66.0 {
+                    44.0 + 7.0
+                } else {
+                    36.0 + 7.0
+                };
+                assert!(
+                    dial.r - ticks_end > dial.r * 0.2,
+                    "{} is too small",
+                    dial.name
+                );
+            }
+        }
+    }
+
     #[test]
     fn keys_follow_the_machine() {
         let [first, second] = &views()[..] else {
