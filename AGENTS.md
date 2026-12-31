@@ -28,9 +28,28 @@ web crate only plays those events back. It never decides what happens.
 ## Workflow
 
 - `main` is the integration branch. Do not commit to it directly.
-- Work on a feature branch (`feature/<short-name>`) and merge to `main`.
-- Commit or push only when the human asks.
+- Work on a feature branch (`feature/<short-name>`), push it, and open a pull
+  request to `main` with `gh pr create`.
+- Commit, push or open a pull request only when the human asks.
+- After opening a pull request or pushing to one, watch its checks to the end
+  (`gh pr checks --watch`). If one fails, read the log (`gh run view --log-failed`),
+  fix it on the branch and push again. The work is not done while a check is red
+  or still running. The same goes for a merge conflict with `main`.
+- Do not poll the pull request for review comments. Feedback comes through chat.
+- The human merges. The agent's token cannot, on purpose: do not get round it by
+  pushing to `main`.
 - Keep changes scoped to the task; no drive-by refactors.
+
+## CI and deployment
+
+- `.github/workflows/ci.yml` runs on every pull request and on `main`: `cargo fmt
+  --check`, clippy with warnings as errors, the tests, and a release `trunk build`.
+- On `main` the same run then publishes `dist/` to GitHub Pages
+  (<https://jml-89.github.io/weird-machines/>). The site is served from a
+  sub-path, so the build uses `--public-url ./`; keep asset paths relative.
+- CI installs the Trunk version pinned in the workflow. Bump it there when the
+  local one moves.
+- Use only GitHub's own `actions/*` actions; ask before adding a third-party one.
 
 ## Dependencies
 
@@ -53,7 +72,8 @@ web crate only plays those events back. It never decides what happens.
 
 ## Before calling work done
 
-- `cargo fmt --all` and `cargo clippy --workspace --all-targets` are clean.
+- `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`
+  are clean.
 - `cargo test --workspace` passes.
 - `trunk build` succeeds.
 - Report what was and was not verified; do not claim a browser check you did not run.
