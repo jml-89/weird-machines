@@ -16,6 +16,15 @@ current: update it in the same change that makes it wrong.
 
 Dependencies point one way: web crate → kernel. Never the reverse.
 
+Layout: `kernel/` is the kernel (`wm-kernel`), `web/` is the web crate (`wm-web`)
+with its `index.html`. `Trunk.toml` at the root points Trunk at it, so run `trunk`
+from the root. There is no TypeScript yet: Trunk loads the module and the wasm
+entry point finds the canvas and opens the audio context itself.
+
+In the kernel, a machine is wheels, hoppers and a table of linkages
+(`machine.rs`); pressing an input returns the list of events that followed. The
+web crate only plays those events back. It never decides what happens.
+
 ## Workflow
 
 - `main` is the integration branch. Do not commit to it directly.
