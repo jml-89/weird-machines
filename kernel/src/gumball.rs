@@ -75,7 +75,7 @@ pub fn level() -> Level {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::level::{Session, Verdict};
+    use crate::level::{cheapest, Session, Verdict};
     use crate::machine::Event;
 
     fn credit(s: &Session) -> u8 {
@@ -157,6 +157,12 @@ mod tests {
         assert_eq!(seen, [9, 7, 5, 3, 1, 9, 7, 5, 3, 1]);
         assert_eq!(globe(&s), 0);
         assert_eq!(s.verdict(), Verdict::Falsified { cost: 1 });
+    }
+
+    #[test]
+    fn one_coin_is_the_least() {
+        let (cost, tape) = cheapest(&level()).expect("the globe can be emptied");
+        assert_eq!((cost, tape.len()), (1, 11));
     }
 
     #[test]

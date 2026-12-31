@@ -11,7 +11,12 @@ A machine is made of wheels, hoppers and linkages, and obeys three laws:
 3. **Linkages are conditional nudges.** When something happens, and no pawl
    objects, wheels are nudged. Nudges cascade.
 
-The first playable slice is a gumball vendor.
+There are two machines so far, and each comes with an operator's manual and a
+guarantee to prove wrong:
+
+1. **Gumball Vendor No. 10.** One wheel, one pawl.
+2. **Gumball Vendor No. 11.** No. 10 with both its faults mended, by a second
+   pawl and a tens wheel to take the carry. The two mends do not agree.
 
 ## Layout
 

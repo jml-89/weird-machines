@@ -11,6 +11,7 @@
 //!    objects, wheels are nudged. Nudges cascade.
 
 pub mod gumball;
+pub mod gumball11;
 pub mod level;
 pub mod machine;
 
@@ -18,3 +19,8 @@ pub use level::{Level, Session, Verdict};
 pub use machine::{
     Dir, Effect, Event, Hopper, HopperId, InputId, Linkage, Machine, Notch, Trigger, Wheel, WheelId,
 };
+
+/// Every machine in the game, in the order the player meets them.
+pub fn levels() -> Vec<Level> {
+    vec![gumball::level(), gumball11::level()]
+}

@@ -25,6 +25,13 @@ In the kernel, a machine is wheels, hoppers and a table of linkages
 (`machine.rs`); pressing an input returns the list of events that followed. The
 web crate only plays those events back. It never decides what happens.
 
+A level (`level.rs`) is a machine, its manual and one claim to prove wrong; each
+has a module of its own and a place in `wm_kernel::levels()`. Give a new level a
+test that pins its cheapest solution with `level::cheapest`. The view
+(`web/src/view.rs`) lays out any machine from its table and knows no level by
+name; only an input's name (`COIN`, `KNOB`, anything else is a lever) picks how
+its control is drawn.
+
 ## Workflow
 
 - `main` is the integration branch. Do not commit to it directly.
