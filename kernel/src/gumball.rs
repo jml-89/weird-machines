@@ -3,7 +3,7 @@
 //! The designer meant "the knob needs two coins of credit". A pawl can only
 //! sense one position, so what got built is "the knob is locked at 0".
 
-use crate::level::{Claim, Level};
+use crate::level::{Goal, Level, Order};
 use crate::machine::{
     Dir, Effect, Hopper, HopperId, InputId, Linkage, Machine, Notch, Trigger, Wheel, WheelId,
 };
@@ -25,12 +25,14 @@ pub fn level() -> Level {
             "2. THE KNOB WINDS THE WHEEL BACK TWO PLACES AND RELEASES ONE GUMBALL.",
             "3. A PAWL LOCKS THE KNOB WHILE THE WHEEL RESTS AT 0.",
         ],
-        claim: Claim {
+        orders: vec![Order {
             text: "A GUMBALL COSTS 2 COINS. EMPTYING THE GLOBE COSTS 20.",
-            hopper: GLOBE,
-            cost: COIN,
-            claimed: GLOBE_HOLDS * PRICE as u32,
-        },
+            goal: Goal::Empty {
+                hopper: GLOBE,
+                cost: COIN,
+                claimed: GLOBE_HOLDS * PRICE as u32,
+            },
+        }],
         machine: Machine {
             wheels: vec![Wheel {
                 name: "CREDIT",
@@ -128,7 +130,7 @@ mod tests {
             s.press(COIN);
             assert_eq!(s.press(KNOB).len(), 4); // input, two clicks, a drop
         }
-        assert_eq!(s.verdict(), Verdict::Upheld { cost: 20 });
+        assert_eq!(s.verdict(0), Verdict::Upheld { cost: 20 });
     }
 
     #[test]
@@ -149,14 +151,14 @@ mod tests {
         s.press(COIN);
         let mut seen = Vec::new();
         for _ in 0..GLOBE_HOLDS {
-            assert_eq!(s.verdict(), Verdict::Open);
+            assert_eq!(s.verdict(0), Verdict::Open);
             s.press(KNOB);
             seen.push(credit(&s));
         }
         // Odd credit stays odd: the wheel never rests where the pawl can feel it.
         assert_eq!(seen, [9, 7, 5, 3, 1, 9, 7, 5, 3, 1]);
         assert_eq!(globe(&s), 0);
-        assert_eq!(s.verdict(), Verdict::Falsified { cost: 1 });
+        assert_eq!(s.verdict(0), Verdict::Falsified { cost: 1 });
     }
 
     #[test]
@@ -169,16 +171,16 @@ mod tests {
         // Coins fed to an empty machine are spent, but they buy nothing back.
         for _ in 0..30 {
             s.press(COIN);
-            assert_eq!(s.verdict(), Verdict::Falsified { cost: 1 });
+            assert_eq!(s.verdict(0), Verdict::Falsified { cost: 1 });
         }
         assert_eq!(s.presses(COIN), 31);
         s.reset();
-        assert_eq!(s.verdict(), Verdict::Open);
+        assert_eq!(s.verdict(0), Verdict::Open);
     }
 
     #[test]
     fn one_coin_is_the_least() {
-        let (cost, tape) = cheapest(&level()).expect("the globe can be emptied");
+        let (cost, tape) = cheapest(&level(), 0).expect("the globe can be emptied");
         assert_eq!((cost, tape.len()), (1, 11));
     }
 

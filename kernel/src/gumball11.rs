@@ -7,7 +7,7 @@
 //! coin from coming round, and the carry cannot tell a debt being paid from
 //! ten coins going in.
 
-use crate::level::{Claim, Level};
+use crate::level::{Goal, Level, Order};
 use crate::machine::{
     Dir, Effect, Hopper, HopperId, InputId, Linkage, Machine, Notch, Trigger, Wheel, WheelId,
 };
@@ -42,13 +42,15 @@ pub fn level() -> Level {
             "4. PAWLS LOCK THE KNOB WHILE UNITS RESTS AT 0, AND AT 9, WHERE A WHEEL WOUND BACK PAST 0 COMES TO REST.",
             "5. THE LEVER WINDS TENS BACK ONE PLACE AND RELEASES FIVE GUMBALLS. A PAWL LOCKS IT WHILE TENS RESTS AT 0.",
         ],
-        claim: Claim {
+        orders: vec![Order {
             text: "A GUMBALL COSTS 2 COINS. ONE MAY BE HAD A COIN SHORT, AND NO MORE. EMPTYING THE GLOBE COSTS 23.",
-            hopper: GLOBE,
-            cost: COIN,
-            // Two coins each, less the one owed when the last is taken short.
-            claimed: GLOBE_HOLDS * PRICE as u32 - 1,
-        },
+            goal: Goal::Empty {
+                hopper: GLOBE,
+                cost: COIN,
+                // Two coins each, less the one owed when the last is taken short.
+                claimed: GLOBE_HOLDS * PRICE as u32 - 1,
+            },
+        }],
         machine: Machine {
             wheels: vec![
                 Wheel {
@@ -192,7 +194,7 @@ mod tests {
         for _ in 0..GLOBE_HOLDS {
             run(&mut s, "CCK");
         }
-        assert_eq!(s.verdict(), Verdict::Upheld { cost: 24 });
+        assert_eq!(s.verdict(0), Verdict::Upheld { cost: 24 });
     }
 
     #[test]
@@ -202,7 +204,7 @@ mod tests {
             run(&mut s, "CCK");
         }
         run(&mut s, "CK");
-        assert_eq!(s.verdict(), Verdict::Upheld { cost: 23 });
+        assert_eq!(s.verdict(0), Verdict::Upheld { cost: 23 });
     }
 
     #[test]
@@ -217,15 +219,15 @@ mod tests {
     fn four_coins_empty_the_globe() {
         let mut s = Session::new(level());
         run(&mut s, "CKCLCKC");
-        assert_eq!(s.verdict(), Verdict::Open);
+        assert_eq!(s.verdict(0), Verdict::Open);
         run(&mut s, "L");
         assert_eq!(state(&s), (0, 0, 0));
-        assert_eq!(s.verdict(), Verdict::Falsified { cost: 4 });
+        assert_eq!(s.verdict(0), Verdict::Falsified { cost: 4 });
     }
 
     #[test]
     fn four_coins_is_the_least_and_eight_presses_the_shortest() {
-        let (cost, tape) = cheapest(&level()).expect("the globe can be emptied");
+        let (cost, tape) = cheapest(&level(), 0).expect("the globe can be emptied");
         assert_eq!((cost, tape.len()), (4, 8));
     }
 
@@ -234,7 +236,7 @@ mod tests {
         let mut s = Session::new(level());
         run(&mut s, "CKCLCKCL");
         run(&mut s, &"C".repeat(40));
-        assert_eq!(s.verdict(), Verdict::Falsified { cost: 4 });
+        assert_eq!(s.verdict(0), Verdict::Falsified { cost: 4 });
     }
 
     /// The manual's price is right for the knob alone: the lever is what
@@ -245,7 +247,10 @@ mod tests {
         l.machine
             .linkages
             .retain(|k| k.trigger != Trigger::Input(LEVER));
-        assert_eq!(cheapest(&l).map(|(cost, _)| cost), Some(l.claim.claimed));
+        assert_eq!(
+            cheapest(&l, 0).map(|(cost, _)| cost),
+            Some(GLOBE_HOLDS * PRICE as u32 - 1)
+        );
     }
 
     /// And the lever is honest without the carry to feed it.
@@ -255,7 +260,10 @@ mod tests {
         l.machine
             .linkages
             .retain(|k| !matches!(k.trigger, Trigger::Wrap { .. }));
-        assert_eq!(cheapest(&l).map(|(cost, _)| cost), Some(l.claim.claimed));
+        assert_eq!(
+            cheapest(&l, 0).map(|(cost, _)| cost),
+            Some(GLOBE_HOLDS * PRICE as u32 - 1)
+        );
     }
 
     /// Take the second pawl away and this is No. 10 again.
@@ -270,7 +278,7 @@ mod tests {
                 }
             });
         }
-        assert_eq!(cheapest(&l).map(|(cost, _)| cost), Some(1));
+        assert_eq!(cheapest(&l, 0).map(|(cost, _)| cost), Some(1));
     }
 
     #[test]
