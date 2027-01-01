@@ -159,7 +159,7 @@ pub fn program() -> Program {
     Program {
         title: "ACC-13",
         spec: &[
-            "1. THE ONE AND ZERO KEYS LOAD BITS ALIKE. THEY WAIT IN THE QUEUE, SIX AT MOST, AND LEAVE IT IN THE ORDER THEY WERE LOADED.",
+            "1. THE 1 AND 0 KEYS LOAD A ONE-BIT AND A ZERO-BIT. THEY WAIT IN THE QUEUE, SIX AT MOST, AND LEAVE IT IN THE ORDER THEY WERE LOADED.",
             "2. A TICK OF CLOCK LETS ONE LEAVE: ON TO ACC WHILE GATE RESTS AT 0, OUT AND BACK TO YOU WHILE IT RESTS AT 1.",
             "3. A ZERO-BIT LEAVING THE QUEUE SETS GATE TO 1. ANY BIT LEAVING BY THE OUT PORT SETS IT BACK TO 0.",
             "4. GO SETS RUN TO 1 AND TICKS CLOCK. WHILE RUN RESTS AT 1, EVERY BIT LEAVING THE QUEUE TICKS CLOCK AGAIN AND EVERY ONE-BIT LEAVING IT STEPS COUNT. THE QUEUE RUNNING DRY SETS RUN TO 0.",
@@ -183,7 +183,7 @@ pub fn program() -> Program {
             a_press_of_go("ONE ONE-BIT BACK, AND NO MORE.", &[(ONE_BACK, 1)]),
             a_press_of_go("A ONE-BIT BACK, THEN A WORD FROM OUTPUT.", &[(ONE_BACK, 1), (OUT_WORD, 1)]),
             a_press_of_go(
-                "2 ONE-BITS BACK, A ZERO-BIT BACK, THEN A WORD FROM OUTPUT.",
+                "2 ONE-BITS, A ZERO-BIT, THEN A WORD FROM OUTPUT.",
                 &[(ONE_BACK, 2), (ZERO_BACK, 1), (OUT_WORD, 1)],
             ),
             a_press_of_go("A WORD FROM OUTPUT, AND NOTHING ELSE.", &[(OUT_WORD, 1)]),
@@ -228,8 +228,8 @@ pub fn program() -> Program {
                 cap: CAP,
                 words: VecDeque::new(),
             }],
-            tags: vec!["ONE", "ZERO"],
-            buttons: vec!["ONE", "ZERO", "GO", "STEP"],
+            tags: vec!["1", "0"],
+            buttons: vec!["1", "0", "GO", "STEP"],
             rules,
         },
     }

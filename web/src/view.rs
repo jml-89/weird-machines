@@ -24,13 +24,12 @@ use wm_kernel::{
 use crate::audio::{Audio, Sound};
 use crate::font::ADVANCE;
 use crate::gfx::{alpha, rgb, Gfx, Rgba, Xf};
+use crate::paper::{clip, Mark, Paper, Sheet, Skin};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Input(InputId),
     Reset,
-    /// Put this machine, counted from 0, on the stage.
-    Level(usize),
 }
 
 const BACKDROP: Rgba = rgb(0x1f1c15);
@@ -128,30 +127,11 @@ const TRAY_ROW: u32 = 20;
 const LEDGER: (f32, f32) = (30.0, 680.0);
 const LEDGER_W: f32 = 540.0;
 
-const PAPER: (f32, f32, f32, f32) = (600.0, 20.0, 650.0, 680.0);
-const PAPER_PAD: f32 = 24.0;
-const PAPER_X: f32 = PAPER.0 + PAPER_PAD;
-const PAPER_INNER: f32 = PAPER.2 - 2.0 * PAPER_PAD;
-/// The paper's text is set at the first of these sizes that fits: scale,
-/// columns, line height.
-const FACES: [(f32, usize, f32); 2] = [(2.0, 50, 20.0), (1.5, 66, 15.0)];
-/// The bottom row of the paper: reset on the left, the stamp beside it.
-const FOOT_Y: f32 = PAPER.1 + PAPER.3 - PAPER_PAD - 34.0;
-const RESET: (f32, f32, f32, f32) = (PAPER_X, FOOT_Y, 132.0, 34.0);
-const STAMP: (f32, f32, f32, f32) = (PAPER_X + 148.0, FOOT_Y, PAPER_INNER - 148.0, 34.0);
-const TAB: (f32, f32) = (34.0, 30.0);
-
 const FALL_SECS: f32 = 0.45;
 const KEEP_SECS: f32 = 0.3;
 const LIFT_SECS: f32 = 0.34;
 /// How long a rod stays lit after its linkage has worked.
 const GLOW_SECS: f32 = 0.55;
-
-fn tab_rect(i: usize, count: usize) -> (f32, f32, f32, f32) {
-    let right = PAPER_X + PAPER_INNER;
-    let x = right - (count - i) as f32 * (TAB.0 + 10.0) + 10.0;
-    (x, PAPER.1 + PAPER_PAD - 6.0, TAB.0, TAB.1)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -284,18 +264,7 @@ impl Tube {
     }
 }
 
-/// One line of the paper's fixed text.
-struct Line {
-    x: f32,
-    y: f32,
-    scale: f32,
-    colour: Rgba,
-    text: String,
-}
-
 pub struct View {
-    index: usize,
-    count: usize,
     dials: Vec<Dial>,
     pawls: Vec<Pawl>,
     rods: Vec<Rod>,
@@ -322,9 +291,7 @@ pub struct View {
     /// could come out, how many are left in it when a control is next worked.
     tray_room: u32,
     tray_keeps: Option<usize>,
-    paper: Vec<Line>,
-    /// Where each order's last line is, and the size it is set at.
-    rows: Vec<Row>,
+    paper: Paper,
 
     queue: VecDeque<Event>,
     /// Seconds until the next queued event is played.
@@ -350,16 +317,6 @@ pub struct View {
     ticks: u32,
     pace: f32,
     clock: f32,
-}
-
-/// Where one order sits on the paper.
-struct Row {
-    /// Its first line and its last.
-    first_y: f32,
-    y: f32,
-    scale: f32,
-    /// Where its text ends on that line.
-    end: f32,
 }
 
 /// What each wheel is to this machine.
@@ -411,8 +368,7 @@ fn feeler(i: usize, n: usize) -> (f32, f32) {
 }
 
 impl View {
-    /// A view of `level`, which is number `index` of `count`.
-    pub fn new(level: &Level, index: usize, count: usize) -> View {
+    pub fn new(level: &Level) -> View {
         let machine = &level.machine;
 
         let mut rack = RACK.iter();
@@ -577,10 +533,7 @@ impl View {
             Some(_) => (2 * TRAY_ROW, Some(TRAY_ROW as usize)),
             None => (holds.iter().sum(), None),
         };
-        let (paper, rows, _) = paper(level);
         View {
-            index,
-            count,
             dials,
             pawls,
             rods,
@@ -599,8 +552,7 @@ impl View {
             tray_keeps,
             keeping: Vec::new(),
             lifting: Vec::new(),
-            paper,
-            rows,
+            paper: Paper::new(&sheet(level), SKIN),
             queue: VecDeque::new(),
             wait: 0.0,
             in_tray: Vec::new(),
@@ -619,27 +571,15 @@ impl View {
 
     /// Which control, if any, is at this point of the stage.
     pub fn hit(&self, x: f32, y: f32) -> Option<Action> {
-        let inside = |(rx, ry, rw, rh): (f32, f32, f32, f32)| {
-            x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
-        };
         if let Some(c) = self.controls.iter().find(|c| c.hit(x, y)) {
             Some(Action::Input(c.input))
-        } else if inside(RESET) {
-            Some(Action::Reset)
         } else {
-            self.tabs()
-                .find(|&i| inside(tab_rect(i, self.count)))
-                .map(Action::Level)
+            Paper::resets(x, y).then_some(Action::Reset)
         }
     }
 
-    /// The machines there are tabs for: none, when there is only the one.
-    fn tabs(&self) -> std::ops::Range<usize> {
-        0..if self.count > 1 { self.count } else { 0 }
-    }
-
-    /// What this key does: an input's initial works it, R resets, a digit
-    /// picks a machine, and the space bar turns the knob.
+    /// What this key does: an input's initial works it, R resets, and the
+    /// space bar turns the knob.
     pub fn key(&self, key: &str) -> Option<Action> {
         let mut chars = key.chars();
         let (Some(c), None) = (chars.next(), chars.next()) else {
@@ -653,11 +593,8 @@ impl View {
             .find(|k| initial(k.name) == c || knob(k))
         {
             Some(Action::Input(control.input))
-        } else if c == 'R' {
-            Some(Action::Reset)
         } else {
-            let n = c.to_digit(10)? as usize;
-            (1..=self.count).contains(&n).then(|| Action::Level(n - 1))
+            (c == 'R').then_some(Action::Reset)
         }
     }
 
@@ -1355,64 +1292,20 @@ impl View {
     }
 
     fn draw_paper(&self, g: &mut Gfx, session: &Session) {
-        let (px, py, pw, ph) = PAPER;
-        let (x, inner) = (PAPER_X, PAPER_INNER);
-
-        g.rrect(px + 6.0, py + 8.0, pw, ph, 10.0, alpha(rgb(0x000000), 0.35));
-        g.rrect(px, py, pw, ph, 10.0, CREAM);
-        for line in &self.paper {
-            g.text(line.x, line.y, line.scale, line.colour, &line.text);
-        }
-
-        // One tab for each machine; the one on the stage is inked in.
-        for i in self.tabs() {
-            let (tx, ty, tw, th) = tab_rect(i, self.count);
-            let (fill, ink) = if i == self.index {
-                (INK, CREAM)
-            } else {
-                (WHEEL, INK_SOFT)
-            };
-            g.rrect(tx, ty, tw, th, 6.0, fill);
-            g.text_centred(tx + tw / 2.0, ty + 8.0, 2.0, ink, &(i + 1).to_string());
-        }
-
-        // Each order has a box to tick, and beside it the shortest program
-        // found for it so far.
         // A program proved on an earlier attempt is shown at once; one
         // proved on this attempt, when the machine has been seen to do it.
-        let proved = |i: usize| {
-            let seen = self.verdicts[i] == session.verdict(i);
-            session.proof(i).filter(|_| seen)
-        };
         let name = |i: &InputId| initial(session.machine().inputs[i.0]);
-        for (i, row) in self.rows.iter().enumerate() {
-            let side = 4.0 * row.scale;
-            let (bx, by) = (x, row.first_y + 1.5 * row.scale);
-            g.rect(bx, by, side, side, INK);
-            let done = self.verdicts[i] == Verdict::Falsified;
-            let fill = if done { ALARM } else { CREAM };
-            g.rect(bx + 1.0, by + 1.0, side - 2.0, side - 2.0, fill);
-            if let Some(proof) = proved(i) {
-                let room = ((x + inner - row.end) / (ADVANCE * row.scale)) as usize;
-                let text = clip(&proof.iter().map(name).collect::<String>(), room.max(3) - 2);
-                let left = x + inner - Gfx::text_width(&text, row.scale);
-                g.text(left, row.y, row.scale, ALARM, &text);
-            }
-        }
-
-        let orders = self.verdicts.len();
-        let done = (0..orders).filter(|&i| proved(i).is_some()).count();
-        if done > 0 {
-            let colour = if done == orders { ALARM } else { INK_SOFT };
-            let (sx, sy, sw, sh) = STAMP;
-            g.rrect(sx, sy, sw, sh, 6.0, colour);
-            let text = format!("{done} OF {orders} DONE");
-            g.text_centred(sx + sw / 2.0, sy + 10.0, 2.0, CREAM, &text);
-        }
-
-        let (rx, ry, rw, rh) = RESET;
-        g.rrect(rx, ry, rw, rh, 6.0, INK);
-        g.text_centred(rx + rw / 2.0, ry + 10.0, 2.0, CREAM, "RESET (R)");
+        let marks: Vec<Mark> = (0..self.verdicts.len())
+            .map(|i| {
+                let seen = self.verdicts[i] == session.verdict(i);
+                let proof = session.proof(i).filter(|_| seen);
+                Mark {
+                    done: self.verdicts[i] == Verdict::Falsified,
+                    proof: proof.map(|tape| tape.iter().map(name).collect()),
+                }
+            })
+            .collect();
+        self.paper.draw(g, &marks);
     }
 }
 
@@ -1457,110 +1350,38 @@ fn chip(g: &mut Gfx, x: f32, y: f32, r: f32, kind: usize) {
     }
 }
 
-/// `text`, or as much of its end as fits in `cols` after a mark that some
-/// was left off.
-fn clip(text: &str, cols: usize) -> String {
-    if text.len() <= cols {
-        text.to_string()
-    } else {
-        format!("..{}", &text[text.len() - cols.saturating_sub(2)..])
-    }
-}
+/// The manual's colours: ink on cream.
+const SKIN: Skin = Skin {
+    ground: CREAM,
+    ink: INK,
+    soft: INK_SOFT,
+    accent: ALARM,
+};
 
-/// The paper's fixed text for this level, a row for each order, and where
-/// it all ends.
-fn paper(level: &Level) -> (Vec<Line>, Vec<Row>, f32) {
-    let last = FACES.len() - 1;
-    for (i, &face) in FACES.iter().enumerate() {
-        let (lines, rows, y) = set(level, face);
-        if i == last || y <= FOOT_Y - 10.0 {
-            return (lines, rows, y);
-        }
-    }
-    unreachable!("there is always a last face")
-}
-
-fn put(lines: &mut Vec<Line>, x: f32, y: f32, scale: f32, colour: Rgba, text: &str) {
-    lines.push(Line {
-        x,
-        y,
-        scale,
-        colour,
-        text: text.to_string(),
-    });
-}
-
-/// The paper set at one size.
-fn set(level: &Level, (scale, cols, line): (f32, usize, f32)) -> (Vec<Line>, Vec<Row>, f32) {
-    let mut lines = Vec::new();
-    let mut rows = Vec::new();
-    let mut y = PAPER.1 + PAPER_PAD;
-    let x = PAPER_X;
-    let gap = line * 0.4;
-
-    put(&mut lines, x, y, 3.0, INK, "OPERATOR'S MANUAL");
-    y += 32.0;
-    put(&mut lines, x, y, 2.0, INK_SOFT, level.title);
-    y += 24.0;
-    for paragraph in level.manual {
-        y += gap;
-        for text in wrap(paragraph, cols) {
-            put(&mut lines, x, y, scale, INK, &text);
-            y += line;
-        }
-    }
-    y += gap * 1.5;
-
-    let indent = 7.0 * scale;
-    let cols = cols - (indent / (ADVANCE * scale)).ceil() as usize;
-    let order = |lines: &mut Vec<Line>, rows: &mut Vec<Row>, y: &mut f32, text: &str| {
-        let first_y = *y;
-        let mut end = x + indent;
-        for text in wrap(text, cols) {
-            end = x + indent + Gfx::text_width(&text, scale);
-            put(lines, x + indent, *y, scale, INK, &text);
-            *y += line;
-        }
-        rows.push(Row {
-            first_y,
-            y: *y - line,
-            scale,
-            end,
-        });
-    };
-
-    // What the manual promises comes first, then what one working of an
-    // input is to be made to pay.
+/// What this level's manual says: what it promises first, then what one
+/// working of an input is to be made to pay.
+fn sheet(level: &Level) -> Sheet<'_> {
     let is_pull = |o: &&wm_kernel::Order| matches!(o.goal, Goal::Pull { .. });
     let claims = level.orders.iter().take_while(|o| !is_pull(o)).count();
-    if claims > 0 {
-        put(&mut lines, x, y, scale, ALARM, "GUARANTEE");
-        y += line + 2.0;
-        for o in &level.orders[..claims] {
-            order(&mut lines, &mut rows, &mut y, o.text);
+    let brief = match level.orders.get(claims).map(|o| &o.goal) {
+        Some(Goal::Pull { input, .. }) => {
+            let input = level.machine.inputs[input.0];
+            let money = level.machine.kinds[level.money.0];
+            format!(
+                "ORDERS. ONE WORKING OF THE {input} TO PAY EACH, AND NOT A {money} OUT OF POCKET:"
+            )
         }
-        y += gap * 0.75;
-        put(&mut lines, x, y, scale, ALARM, "PROVE IT WRONG.");
-        y += line;
+        _ => String::new(),
+    };
+    let text = |o: &wm_kernel::Order| o.text;
+    Sheet {
+        heading: "OPERATOR'S MANUAL",
+        title: level.title,
+        text: level.manual,
+        claims: level.orders[..claims].iter().map(text).collect(),
+        brief,
+        tasks: level.orders[claims..].iter().map(text).collect(),
     }
-    if let Some(Goal::Pull { input, .. }) = level.orders.get(claims).map(|o| &o.goal) {
-        y += gap * 1.5;
-        let machine = &level.machine;
-        let input = machine.inputs[input.0];
-        let money = machine.kinds[level.money.0];
-        let heading = format!(
-            "ORDERS. ONE WORKING OF THE {input} TO PAY EACH, AND NOT A {money} OUT OF POCKET:"
-        );
-        for text in wrap(&heading, cols) {
-            put(&mut lines, x, y, scale, ALARM, &text);
-            y += line;
-        }
-        y += 2.0;
-        for o in &level.orders[claims..] {
-            order(&mut lines, &mut rows, &mut y, o.text);
-        }
-    }
-    (lines, rows, y)
 }
 
 /// Where each of `n` gumballs rests in a globe of radius `globe_r`, relative
@@ -1603,25 +1424,6 @@ fn initial(name: &str) -> char {
     name.chars().next().unwrap_or('?')
 }
 
-/// Break `text` at spaces into lines of at most `cols` characters.
-fn wrap(text: &str, cols: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        if !line.is_empty() && line.len() + 1 + word.len() > cols {
-            lines.push(std::mem::take(&mut line));
-        }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(word);
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1629,18 +1431,13 @@ mod tests {
     use wm_kernel::levels;
 
     fn views() -> Vec<View> {
-        let levels = levels();
-        levels
-            .iter()
-            .enumerate()
-            .map(|(i, level)| View::new(level, i, levels.len()))
-            .collect()
+        levels().iter().map(View::new).collect()
     }
 
     /// Play `tape` on No. 13 to the end and hand back the view and session.
     fn played(tape: &str) -> (View, Session) {
         let mut session = Session::new(vendor::level());
-        let mut view = View::new(session.level(), 0, 1);
+        let mut view = View::new(session.level());
         let audio = Audio::default();
         for c in tape.chars() {
             let Some(Action::Input(input)) = view.key(&c.to_string()) else {
@@ -1660,20 +1457,10 @@ mod tests {
     }
 
     #[test]
-    fn wrap_breaks_at_spaces_and_keeps_every_word() {
-        let lines = wrap("EACH COIN ADVANCES THE CREDIT WHEEL ONE PLACE.", 32);
-        assert_eq!(lines, ["EACH COIN ADVANCES THE CREDIT", "WHEEL ONE PLACE."]);
-    }
-
-    #[test]
     fn every_manual_fits_its_paper() {
         for (view, level) in views().iter().zip(levels()) {
-            for line in &view.paper {
-                let width = Gfx::text_width(&line.text, line.scale);
-                assert!(width <= PAPER_INNER, "{}: {}", level.title, line.text);
-            }
-            let (_, _, end) = paper(&level);
-            assert!(end <= FOOT_Y - 10.0, "{}: {end} past the foot", level.title);
+            let rows = level.orders.len();
+            crate::paper::tests::check(&view.paper, level.title, rows, "CCCCCCKSCK");
         }
     }
 
@@ -1683,7 +1470,7 @@ mod tests {
         let block = crate::font::glyph('\u{1}');
         for (view, level) in views().iter().zip(levels()) {
             let m = &level.machine;
-            let paper = view.paper.iter().map(|l| l.text.as_str());
+            let paper = view.paper.text();
             let wheels = m.wheels.iter().map(|w| w.name);
             let hoppers = m.hoppers.iter().map(|h| h.name);
             let chutes = m.chutes.iter().map(|c| c.name);
@@ -1700,24 +1487,8 @@ mod tests {
     }
 
     #[test]
-    fn the_title_clears_the_tabs() {
-        let count = 4;
-        let title = PAPER_X + Gfx::text_width("OPERATOR'S MANUAL", 3.0);
-        assert!(title < tab_rect(0, count).0);
-        let (x, _, w, _) = tab_rect(count - 1, count);
-        assert_eq!(x + w, PAPER_X + PAPER_INNER);
-        // A machine on its own has no tabs to pick it by.
-        let view = View::new(&vendor::level(), 0, 1);
-        let (x, y, ..) = tab_rect(0, 1);
-        assert_eq!(view.hit(x + 10.0, y + 10.0), None);
-        let view = View::new(&vendor::level(), 0, 2);
-        let (x, y, ..) = tab_rect(1, 2);
-        assert_eq!(view.hit(x + 10.0, y + 10.0), Some(Action::Level(1)));
-    }
-
-    #[test]
     fn each_wheel_is_drawn_as_what_the_table_makes_it() {
-        let view = View::new(&vendor::level(), 0, 1);
+        let view = View::new(&vendor::level());
         let role = |w: WheelId| view.dials[w.0].role;
         assert_eq!(role(vendor::FEED), Role::Feeder);
         assert_eq!(role(vendor::FLAP), Role::Flap { keep: vendor::SHUT });
@@ -1840,7 +1611,7 @@ mod tests {
     fn a_rod_lights_when_its_linkage_works_and_no_other_does() {
         let level = vendor::level();
         let session = Session::new(level.clone());
-        let mut view = View::new(&level, 0, 1);
+        let mut view = View::new(&level);
         let audio = Audio::default();
         // The slug leaving the escrow: the rod from its feeler to the flap.
         let slug = Trigger::Leaves {
@@ -1892,7 +1663,7 @@ mod tests {
         let mut level = vendor::level();
         level.machine.chutes.clear();
         level.machine.linkages.clear();
-        views.push(View::new(&level, 0, 1));
+        views.push(View::new(&level));
         for view in views {
             let slots: Vec<_> = (0..view.tray_room).map(|i| view.tray_slot(i)).collect();
             let (x, y, w, h) = TRAY;
@@ -1919,7 +1690,7 @@ mod tests {
                 }
                 let key = initial(c.name);
                 assert!(
-                    key != 'R' && !key.is_ascii_digit(),
+                    key != 'R' && !crate::menu::takes(key),
                     "{t}: {} takes a key",
                     c.name
                 );
@@ -1931,7 +1702,7 @@ mod tests {
                 );
             }
             assert_eq!(
-                view.hit(RESET.0 + 10.0, RESET.1 + 10.0),
+                view.hit(crate::paper::RESET.0 + 10.0, crate::paper::RESET.1 + 10.0),
                 Some(Action::Reset)
             );
             assert_eq!(view.hit(GLOBE.0, GLOBE.1), None);
@@ -1940,13 +1711,12 @@ mod tests {
 
     #[test]
     fn keys_follow_the_machine() {
-        let view = View::new(&vendor::level(), 0, 2);
+        let view = View::new(&vendor::level());
         assert_eq!(view.key("c"), Some(Action::Input(vendor::COIN)));
         assert_eq!(view.key("S"), Some(Action::Input(vendor::SLUG)));
         assert_eq!(view.key(" "), Some(Action::Input(vendor::KNOB)));
         assert_eq!(view.key("L"), Some(Action::Input(vendor::LEVER)));
         assert_eq!(view.key("r"), Some(Action::Reset));
-        assert_eq!(view.key("2"), Some(Action::Level(1)));
         assert_eq!(view.key("9"), None);
         assert_eq!(view.key("x"), None);
         assert_eq!(view.key("Shift"), None);
@@ -2073,25 +1843,10 @@ mod tests {
     }
 
     #[test]
-    fn an_order_keeps_its_row_and_its_program_has_room() {
-        let level = vendor::level();
-        let view = View::new(&level, 0, 1);
-        assert_eq!(view.rows.len(), level.orders.len());
-        for (row, order) in view.rows.iter().zip(&level.orders) {
-            assert!(row.first_y <= row.y, "{}", order.text);
-            let room = PAPER_X + PAPER_INNER - row.end;
-            let program = Gfx::text_width("  CCCCCCKSCK", row.scale);
-            assert!(room >= program, "{}", order.text);
-        }
-        assert_eq!(clip("CKKL", 8), "CKKL");
-        assert_eq!(clip("CKKKKKKKKKLL", 8), "..KKKKLL");
-    }
-
-    #[test]
     fn the_ledger_stays_under_the_tray_and_on_the_stage() {
         assert!(LEDGER.1 >= TRAY.1 + TRAY.3 + 6.0);
         assert!(LEDGER.1 + 20.0 + 14.0 <= crate::gfx::STAGE_H);
-        assert!(LEDGER.0 + LEDGER_W <= PAPER.0);
+        assert!(LEDGER.0 + LEDGER_W <= crate::paper::PAPER.0);
         let worst = Gfx::text_width("POCKET: 100 COINS DOWN", 2.0);
         assert!(worst + Gfx::text_width("  R: RESET", 1.5) <= LEDGER_W);
     }
