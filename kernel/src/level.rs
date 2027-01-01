@@ -41,55 +41,37 @@ pub fn runs(events: &[Event]) -> Vec<Run> {
     runs
 }
 
-/// What a goal counts as the price of doing it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cost {
-    /// Workings of this input.
-    Worked(InputId),
-    /// Tokens of this kind that have fallen into this hopper.
-    Kept { kind: Kind, hopper: HopperId },
-}
-
 /// What has been done to a machine since it was fresh, as far as any goal
 /// cares.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tally {
-    /// How often each input has been worked.
-    worked: Vec<u32>,
     /// How many tokens each hopper has released.
     dropped: Vec<u32>,
-    /// For each hopper, how many tokens of each kind have fallen into it.
-    kept: Vec<Vec<u32>>,
+    /// For each kind of token, how many more have gone in at a slot than a
+    /// chute has let back out.
+    pocket: Vec<i64>,
 }
 
 impl Tally {
     pub fn new(machine: &Machine) -> Self {
         Tally {
-            worked: vec![0; machine.inputs.len()],
             dropped: vec![0; machine.hoppers.len()],
-            kept: vec![vec![0; machine.kinds.len()]; machine.hoppers.len()],
+            pocket: vec![0; machine.kinds.len()],
         }
     }
 
     fn note(&mut self, events: &[Event]) {
         for event in events {
             match *event {
-                Event::Input { input } => self.worked[input.0] += 1,
                 Event::Drop { hopper, .. } => self.dropped[hopper.0] += 1,
+                Event::Insert { kind, .. } => self.pocket[kind.0] += 1,
                 Event::Fall {
                     kind,
-                    to: Dest::Hopper(hopper),
+                    to: Dest::Out,
                     ..
-                } => self.kept[hopper.0][kind.0] += 1,
+                } => self.pocket[kind.0] -= 1,
                 _ => {}
             }
-        }
-    }
-
-    pub fn spent(&self, cost: Cost) -> u32 {
-        match cost {
-            Cost::Worked(input) => self.worked[input.0],
-            Cost::Kept { kind, hopper } => self.kept[hopper.0][kind.0],
         }
     }
 
@@ -97,79 +79,45 @@ impl Tally {
     pub fn dropped(&self, hopper: HopperId) -> u32 {
         self.dropped[hopper.0]
     }
+
+    /// How many more tokens of this kind have been put in than have come
+    /// back. Less than nothing when the machine has given more than it got.
+    pub fn out_of_pocket(&self, kind: Kind) -> i64 {
+        self.pocket[kind.0]
+    }
 }
 
+/// Something the manual says cannot be done. Every goal reckons in the
+/// level's money, and by what the player is out of pocket: what they have put
+/// in less what has come back. Money still waiting in a chute is not back yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Goal {
-    /// The manual says emptying `hopper` costs `claimed`. Empty it for less.
-    Empty {
-        hopper: HopperId,
-        cost: Cost,
-        claimed: u32,
-    },
     /// The manual says each token out of `hopper` costs `each`. Have more out
-    /// than that has paid for.
-    Price {
-        hopper: HopperId,
-        cost: Cost,
-        each: u32,
-    },
-    /// Make one working of `input` pay out exactly `runs`, having spent less
-    /// than `under` since the reset.
-    Pull {
-        input: InputId,
-        runs: Vec<Run>,
-        cost: Cost,
-        under: u32,
-    },
+    /// than you are out of pocket for.
+    Price { hopper: HopperId, each: u32 },
+    /// The manual says nobody leaves with more money than they came with.
+    /// Do.
+    Profit,
+    /// Make one working of `input` pay out exactly `runs`, and be nothing
+    /// out of pocket when it has.
+    Pull { input: InputId, runs: Vec<Run> },
 }
 
 impl Goal {
-    /// What this goal counts as spent.
-    pub fn cost(&self) -> Cost {
-        match *self {
-            Goal::Empty { cost, .. } | Goal::Price { cost, .. } | Goal::Pull { cost, .. } => cost,
-        }
-    }
-
-    /// What `input` settled, if anything. `machine` is the machine now,
-    /// `events` are what `input` caused and `tally` is everything done since
-    /// the machine was fresh, `input` included.
-    fn judge(
-        &self,
-        machine: &Machine,
-        input: Option<InputId>,
-        events: &[Event],
-        tally: &Tally,
-    ) -> Verdict {
-        let spent = tally.spent(self.cost());
+    /// Whether `input` did this. `events` are what `input` caused and `tally`
+    /// is everything done since the machine was fresh, `input` included.
+    fn done(&self, money: Kind, input: Option<InputId>, events: &[Event], tally: &Tally) -> bool {
+        let pocket = tally.out_of_pocket(money);
         match self {
-            Goal::Empty {
-                hopper, claimed, ..
-            } => match machine.hopper(*hopper).count {
-                0 if spent < *claimed => Verdict::Falsified { cost: spent },
-                0 => Verdict::Upheld { cost: spent },
-                _ => Verdict::Open,
-            },
-            Goal::Price { hopper, each, .. } => {
-                if tally.dropped(*hopper) * each > spent {
-                    Verdict::Falsified { cost: spent }
-                } else {
-                    Verdict::Open
-                }
+            Goal::Price { hopper, each } => {
+                let out = i64::from(tally.dropped(*hopper));
+                out > 0 && out * i64::from(*each) > pocket
             }
+            Goal::Profit => pocket < 0,
             Goal::Pull {
                 input: pulled,
                 runs: wanted,
-                under,
-                ..
-            } => {
-                if input == Some(*pulled) && spent < *under && runs(events) == *wanted {
-                    Verdict::Falsified { cost: spent }
-                } else {
-                    Verdict::Open
-                }
-            }
+            } => input == Some(*pulled) && pocket <= 0 && runs(events) == *wanted,
         }
     }
 }
@@ -186,17 +134,17 @@ pub struct Level {
     /// What the machine says it does, a paragraph at a time.
     pub manual: &'static [&'static str],
     pub orders: Vec<Order>,
+    /// The kind of token that is money. The rest are worth nothing.
+    pub money: Kind,
     pub machine: Machine,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// Not settled yet.
+    /// Not done yet.
     Open,
-    /// Done, against what the manual says, for this much.
-    Falsified { cost: u32 },
-    /// The hopper was emptied, and the manual was right about the price.
-    Upheld { cost: u32 },
+    /// Done, against what the manual says.
+    Falsified,
 }
 
 #[derive(Clone, Debug)]
@@ -264,24 +212,24 @@ impl Session {
             if self.verdicts[i] != Verdict::Open {
                 continue;
             }
-            let verdict = order.goal.judge(&self.machine, input, events, &self.tally);
-            self.verdicts[i] = verdict;
-            let shorter = |old: &Vec<InputId>| self.tape.len() < old.len();
-            if matches!(verdict, Verdict::Falsified { .. })
-                && self.proofs[i].as_ref().is_none_or(shorter)
+            if !order
+                .goal
+                .done(self.level.money, input, events, &self.tally)
             {
+                continue;
+            }
+            self.verdicts[i] = Verdict::Falsified;
+            let shorter = |old: &Vec<InputId>| self.tape.len() < old.len();
+            if self.proofs[i].as_ref().is_none_or(shorter) {
                 self.proofs[i] = Some(self.tape.clone());
             }
         }
     }
 
-    pub fn presses(&self, input: InputId) -> u32 {
-        self.tape.iter().filter(|&&i| i == input).count() as u32
-    }
-
-    /// What this attempt has cost so far, as `cost` counts it.
-    pub fn spent(&self, cost: Cost) -> u32 {
-        self.tally.spent(cost)
+    /// How much money this attempt has put in and not had back. Less than
+    /// nothing when the machine has given more than it got.
+    pub fn out_of_pocket(&self) -> i64 {
+        self.tally.out_of_pocket(self.level.money)
     }
 
     /// How order number `order` stands in this attempt.
@@ -299,73 +247,56 @@ impl Session {
     }
 }
 
-/// The least that settles order number `order`, as its goal counts the cost,
-/// and a shortest tape that does it for that much. `None` if nothing does.
+/// How long a tape [`shortest`] will try before giving an order up.
 #[cfg(test)]
-pub(crate) fn cheapest(level: &Level, order: usize) -> Option<(u32, Vec<InputId>)> {
-    use std::cmp::Reverse;
-    use std::collections::{BinaryHeap, HashMap};
+pub(crate) const SEARCH_DEPTH: usize = 16;
 
-    // Two tapes that leave the wheels, hoppers and chutes alike, with as
-    // much released from each hopper, can do the same from there on. Neither
-    // way of counting the cost ever goes down, so the dearer one can be
-    // dropped.
-    type Key = (Vec<u8>, Vec<u32>, Vec<Vec<Kind>>, Vec<u32>);
-    let key = |m: &Machine, t: &Tally| -> Key {
+/// A shortest tape that does order number `order` from a fresh machine.
+/// `None` if nothing of [`SEARCH_DEPTH`] inputs or fewer does.
+#[cfg(test)]
+pub(crate) fn shortest(level: &Level, order: usize) -> Option<Vec<InputId>> {
+    use std::collections::{HashSet, VecDeque};
+
+    let goal = &level.orders[order].goal;
+    let start = Tally::new(&level.machine);
+    if goal.done(level.money, None, &[], &start) {
+        return Some(Vec::new());
+    }
+    // Two tapes that leave the wheels, hoppers, chutes and tally alike can
+    // do the same from there on, and the first one found is no longer than
+    // the other. Only that much of a machine is kept for each.
+    type Rest = (Vec<u8>, Vec<u32>, Vec<VecDeque<Kind>>);
+    let rest = |m: &Machine| -> Rest {
         (
             m.wheels.iter().map(|w| w.pos).collect(),
             m.hoppers.iter().map(|h| h.count).collect(),
-            m.chutes
-                .iter()
-                .map(|c| c.holds.iter().copied().collect())
-                .collect(),
-            t.dropped.clone(),
+            m.chutes.iter().map(|c| c.holds.clone()).collect(),
         )
     };
-    let goal = &level.orders[order].goal;
-    let fresh = &level.machine;
-    let start = Tally::new(fresh);
-    let settled = |verdict: Verdict| verdict != Verdict::Open;
-    if settled(goal.judge(fresh, None, &[], &start)) {
-        return Some((0, Vec::new()));
-    }
-    // A node is a machine, what has been done to it and the tape that did
-    // it; `None` for the machine marks a tape that settled the order.
-    let mut best = HashMap::from([(key(fresh, &start), (0u32, 0usize))]);
-    let mut nodes = vec![(Some((fresh.clone(), start)), Vec::new())];
-    let mut heap = BinaryHeap::from([Reverse((0u32, 0usize, 0usize))]);
-
-    while let Some(Reverse((cost, len, node))) = heap.pop() {
-        let (state, tape) = nodes[node].clone();
-        let Some((machine, tally)) = state else {
-            return Some((cost, tape));
-        };
-        if best[&key(&machine, &tally)] < (cost, len) {
-            continue;
-        }
+    let mut machine = level.machine.clone();
+    let mut seen = HashSet::from([(rest(&machine), start.clone())]);
+    let mut todo = VecDeque::from([(rest(&machine), start, Vec::new())]);
+    while let Some(((wheels, hoppers, chutes), tally, tape)) = todo.pop_front() {
         for input in (0..machine.inputs.len()).map(InputId) {
-            let (mut next, mut tally) = (machine.clone(), tally.clone());
-            let events = next.press(input);
+            for (wheel, &pos) in machine.wheels.iter_mut().zip(&wheels) {
+                wheel.pos = pos;
+            }
+            for (hopper, &count) in machine.hoppers.iter_mut().zip(&hoppers) {
+                hopper.count = count;
+            }
+            for (chute, holds) in machine.chutes.iter_mut().zip(&chutes) {
+                chute.holds.clone_from(holds);
+            }
+            let mut tally = tally.clone();
+            let events = machine.press(input);
             tally.note(&events);
-            let reached = (tally.spent(goal.cost()), len + 1);
             let mut tape = tape.clone();
             tape.push(input);
-            if settled(goal.judge(&next, Some(input), &events, &tally)) {
-                nodes.push((None, tape));
-                heap.push(Reverse((reached.0, reached.1, nodes.len() - 1)));
-                continue;
+            if goal.done(level.money, Some(input), &events, &tally) {
+                return Some(tape);
             }
-            // A pull that must come in under a price is not worth chasing past it.
-            if matches!(goal, Goal::Pull { under, .. } if reached.0 >= *under) {
-                continue;
-            }
-            let seen = best
-                .entry(key(&next, &tally))
-                .or_insert((u32::MAX, usize::MAX));
-            if reached < *seen {
-                *seen = reached;
-                nodes.push((Some((next, tally)), tape));
-                heap.push(Reverse((reached.0, reached.1, nodes.len() - 1)));
+            if tape.len() < SEARCH_DEPTH && seen.insert((rest(&machine), tally.clone())) {
+                todo.push_back((rest(&machine), tally, tape));
             }
         }
     }
