@@ -1,7 +1,9 @@
-//! A level is a machine, the manual that describes it, and orders for the
-//! player to fill. The manual is true. Some orders are its guarantee, which is
-//! not: things it says cannot be done. The rest name what one working of the
-//! machine is to be made to pay. A session is one sitting at it.
+//! A level is a machine, the manual that stands beside it, and orders for the
+//! player to fill. The manual says what the machine is for, not how it works:
+//! what each part is meant to do, and a guarantee it is meant to uphold. The
+//! first orders are that guarantee, and it does not hold: each can be broken.
+//! The rest name what one working of the machine is to be made to pay. A
+//! session is one sitting at it.
 
 use crate::machine::{Dest, Event, HopperId, InputId, Kind, Machine};
 
@@ -133,8 +135,10 @@ pub struct Order {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Level {
     pub title: &'static str,
-    /// What the machine says it does, a paragraph at a time.
-    pub manual: &'static [&'static str],
+    /// The manual: each part the player needs a word for, and what it is
+    /// meant to do. It states intent, and leaves how the machine goes about
+    /// it, and where it falls short, to be found out.
+    pub parts: &'static [(&'static str, &'static str)],
     pub orders: Vec<Order>,
     /// The kind of token that is money. The rest are worth nothing.
     pub money: Kind,

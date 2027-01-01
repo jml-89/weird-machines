@@ -26,12 +26,14 @@ use wm_kernel::{
 use crate::audio::{Audio, Sound};
 use crate::font::ADVANCE;
 use crate::gfx::{alpha, rgb, Gfx, Rgba, Xf};
-use crate::paper::{clip, Mark, Paper, Sheet, Skin};
+use crate::paper::{clip, Mark, Paper, Sheet, Skin, TURN_KEY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Input(InputId),
     Reset,
+    /// Turn the sheet over.
+    Turn,
 }
 
 const BACKDROP: Rgba = rgb(0x1f1c15);
@@ -576,12 +578,27 @@ impl View {
         if let Some(c) = self.controls.iter().find(|c| c.hit(x, y)) {
             Some(Action::Input(c.input))
         } else {
-            Paper::resets(x, y).then_some(Action::Reset)
+            sheet_hit(x, y)
         }
     }
 
-    /// What this key does: an input's initial works it, R resets, and the
-    /// space bar turns the knob.
+    /// Turn the sheet over.
+    pub fn turn(&mut self) {
+        self.paper.show(!self.paper.turned());
+    }
+
+    /// Whether the sheet's back is showing.
+    pub fn turned(&self) -> bool {
+        self.paper.turned()
+    }
+
+    /// Show the sheet's back, or its front.
+    pub fn show(&mut self, turned: bool) {
+        self.paper.show(turned);
+    }
+
+    /// What this key does: an input's initial works it, R resets, T turns
+    /// the sheet over, and the space bar turns the knob.
     pub fn key(&self, key: &str) -> Option<Action> {
         let mut chars = key.chars();
         let (Some(c), None) = (chars.next(), chars.next()) else {
@@ -595,6 +612,8 @@ impl View {
             .find(|k| initial(k.name) == c || knob(k))
         {
             Some(Action::Input(control.input))
+        } else if c == TURN_KEY {
+            Some(Action::Turn)
         } else {
             (c == 'R').then_some(Action::Reset)
         }
@@ -1360,8 +1379,18 @@ const SKIN: Skin = Skin {
     accent: ALARM,
 };
 
-/// What this level's manual says: what it promises first, then what one
-/// working of an input is to be made to pay.
+/// Which of the sheet's buttons, if either, is at this point of the stage.
+fn sheet_hit(x: f32, y: f32) -> Option<Action> {
+    if Paper::turns(x, y) {
+        Some(Action::Turn)
+    } else {
+        Paper::resets(x, y).then_some(Action::Reset)
+    }
+}
+
+/// What this level's manual says. On its front, what each part is for and
+/// what that promises; on its back, a row for each promise and for each thing
+/// one working of an input is to be made to pay.
 fn sheet(level: &Level) -> Sheet<'_> {
     let is_pull = |o: &&wm_kernel::Order| matches!(o.goal, Goal::Pull { .. });
     let claims = level.orders.iter().take_while(|o| !is_pull(o)).count();
@@ -1379,7 +1408,8 @@ fn sheet(level: &Level) -> Sheet<'_> {
     Sheet {
         heading: "OPERATOR'S MANUAL",
         title: level.title,
-        text: level.manual,
+        text: &[],
+        parts: level.parts,
         claims: level.orders[..claims].iter().map(text).collect(),
         brief,
         tasks: level.orders[claims..].iter().map(text).collect(),
@@ -1459,7 +1489,7 @@ mod tests {
     }
 
     #[test]
-    fn every_manual_fits_its_paper() {
+    fn every_manual_fits_its_paper_on_both_sides() {
         for (view, level) in views().iter().zip(levels()) {
             let rows = level.orders.len();
             crate::paper::tests::check(&view.paper, level.title, rows, "CCCCCCKSCK");
@@ -1692,7 +1722,7 @@ mod tests {
                 }
                 let key = initial(c.name);
                 assert!(
-                    key != 'R' && !crate::menu::takes(key),
+                    key != 'R' && key != TURN_KEY && !crate::menu::takes(key),
                     "{t}: {} takes a key",
                     c.name
                 );
@@ -1707,6 +1737,10 @@ mod tests {
                 view.hit(crate::paper::RESET.0 + 10.0, crate::paper::RESET.1 + 10.0),
                 Some(Action::Reset)
             );
+            assert_eq!(
+                view.hit(crate::paper::TURN.0 + 10.0, crate::paper::TURN.1 + 10.0),
+                Some(Action::Turn)
+            );
             assert_eq!(view.hit(GLOBE.0, GLOBE.1), None);
         }
     }
@@ -1719,6 +1753,7 @@ mod tests {
         assert_eq!(view.key(" "), Some(Action::Input(vendor::KNOB)));
         assert_eq!(view.key("L"), Some(Action::Input(vendor::LEVER)));
         assert_eq!(view.key("r"), Some(Action::Reset));
+        assert_eq!(view.key("t"), Some(Action::Turn));
         assert_eq!(view.key("9"), None);
         assert_eq!(view.key("x"), None);
         assert_eq!(view.key("Shift"), None);

@@ -76,16 +76,20 @@ impl Scenario {
     }
 
     /// Put the machine back as it was built. What has been proved stays
-    /// proved.
+    /// proved, and the sheet stays the way up it was.
     pub fn restart(&mut self) {
         match self {
             Scenario::Clockwork { session, view } => {
                 session.reset();
+                let turned = view.turned();
                 *view = View::new(session.level());
+                view.show(turned);
             }
             Scenario::Computer { session, view } => {
                 session.reset();
+                let turned = view.turned();
                 *view = Console::new(session.program());
+                view.show(turned);
             }
         }
     }
@@ -125,6 +129,7 @@ impl Scenario {
             (view::Action::Input(input), Scenario::Clockwork { session, view }) => {
                 view.enqueue(session.press(input));
             }
+            (view::Action::Turn, Scenario::Clockwork { view, .. }) => view.turn(),
             _ => self.restart(),
         }
     }
@@ -134,6 +139,7 @@ impl Scenario {
             (console::Action::Press(button), Scenario::Computer { session, view }) => {
                 view.enqueue(session.press(button));
             }
+            (console::Action::Turn, Scenario::Computer { view, .. }) => view.turn(),
             _ => self.restart(),
         }
     }
@@ -188,6 +194,27 @@ mod tests {
             }
             s.key("m");
             s.key("Escape");
+            assert_eq!(tape(&s), 0, "{}", s.card().title);
+        }
+    }
+
+    /// The sheet is turned over by its key and by its button, it is nobody's
+    /// input, and a restart leaves it the way up it was.
+    #[test]
+    fn the_sheet_turns_over_and_stays_turned() {
+        let turned = |s: &Scenario| match s {
+            Scenario::Clockwork { view, .. } => view.turned(),
+            Scenario::Computer { view, .. } => view.turned(),
+        };
+        let (x, y, ..) = crate::paper::TURN;
+        for mut s in Scenario::all() {
+            assert!(!turned(&s));
+            s.key("t");
+            assert!(turned(&s));
+            s.key("r");
+            assert!(turned(&s));
+            s.click(x + 5.0, y + 5.0);
+            assert!(!turned(&s));
             assert_eq!(tape(&s), 0, "{}", s.card().title);
         }
     }

@@ -39,9 +39,12 @@ in, and lets the first one go before any linkage can feel what it was.
 
 A level (`level.rs`) is a machine, its manual, the kind of token that is its
 money, and its orders, each with a `Goal` the kernel can judge. The manual is
-true. The first orders are its guarantee, which is false: things it says cannot
-be done. The rest name what one working of an input is to pay out, which the
-manual says nothing about. Every goal reckons by what the player is out of
+a table of parts: a name and a short, firm statement of what the part is for.
+It states what the machine is meant to uphold, never how it goes about it;
+the mechanism is for the player to find out from the cutaway. Do not put a
+wheel's workings in it. The first orders are its guarantee, which is false:
+things it says cannot be done. The rest name what one working of an input is
+to pay out, which the manual says nothing about. Every goal reckons by what the player is out of
 pocket: money put in at a slot less money a chute has let back out. Each level
 has a module of its own and a place in `wm_kernel::levels()`; there is one so
 far, Gumball Vendor No. 13 (`gumball13.rs`). Give a new level a test that pins a
@@ -80,8 +83,11 @@ each of its stores; between the first chip and the second the bus's cells and a
 lamp for each signal line; and under them what the last press put out. A rule
 lights when it fires and shows red when a guard stops it. The panel has room
 for two chips and one queue; its tests fail a device that needs more. Both
-views put the same sheet beside the machine (`paper.rs`): text, promises, and a
-row for each thing to do.
+views put the same sheet beside the machine (`paper.rs`). Its front says what
+the machine is for: text, a table of parts, and the guarantee, numbered. Turned
+over (T, or its button; `paper::TURN_KEY` is no control's key either) it has a
+row to tick for each promise and each thing to do. A reset leaves it the way
+up it was.
 
 ## Workflow
 

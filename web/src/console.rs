@@ -23,12 +23,14 @@ use wm_computer::{
 use crate::audio::{Audio, Sound};
 use crate::font::ADVANCE;
 use crate::gfx::{alpha, rgb, Gfx, Rgba, STAGE_H, STAGE_W};
-use crate::paper::{clip, Mark, Paper, Sheet, Skin};
+use crate::paper::{clip, Mark, Paper, Sheet, Skin, TURN_KEY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Press(ButtonId),
     Reset,
+    /// Turn the sheet over.
+    Turn,
 }
 
 const BACKDROP: Rgba = rgb(0x0d1117);
@@ -254,8 +256,9 @@ fn describe(d: &Device, rule: &Rule) -> (String, String) {
     (when, ops.join(", "))
 }
 
-/// The spec sheet: what it promises first, then what one press is to be
-/// made to put out.
+/// The spec sheet. On its front, what the device says it does and what that
+/// promises; on its back, a row for each promise and for each thing one press
+/// is to be made to put out.
 fn sheet(program: &Program) -> Sheet<'_> {
     let is_burst = |c: &&Challenge| matches!(c.goal, Goal::Burst { .. });
     let challenges = &program.challenges;
@@ -276,6 +279,7 @@ fn sheet(program: &Program) -> Sheet<'_> {
         heading: "SPEC SHEET",
         title: program.title,
         text: program.spec,
+        parts: &[],
         claims: challenges[..claims].iter().map(text).collect(),
         brief,
         tasks: challenges[claims..].iter().map(text).collect(),
@@ -449,12 +453,31 @@ impl Console {
         if let Some(key) = self.keys.iter().find(on) {
             Some(Action::Press(key.button))
         } else {
-            Paper::resets(x, y).then_some(Action::Reset)
+            if Paper::turns(x, y) {
+                Some(Action::Turn)
+            } else {
+                Paper::resets(x, y).then_some(Action::Reset)
+            }
         }
     }
 
+    /// Turn the sheet over.
+    pub fn turn(&mut self) {
+        self.paper.show(!self.paper.turned());
+    }
+
+    /// Whether the sheet's back is showing.
+    pub fn turned(&self) -> bool {
+        self.paper.turned()
+    }
+
+    /// Show the sheet's back, or its front.
+    pub fn show(&mut self, turned: bool) {
+        self.paper.show(turned);
+    }
+
     /// What this key does: the first character of a button's name presses
-    /// it, and R resets.
+    /// it, R resets, and T turns the sheet over.
     pub fn key(&self, key: &str) -> Option<Action> {
         let mut chars = key.chars();
         let (Some(c), None) = (chars.next(), chars.next()) else {
@@ -463,6 +486,8 @@ impl Console {
         let c = c.to_ascii_uppercase();
         if let Some(key) = self.keys.iter().find(|k| initial(k.name) == c) {
             Some(Action::Press(key.button))
+        } else if c == TURN_KEY {
+            Some(Action::Turn)
         } else {
             (c == 'R').then_some(Action::Reset)
         }
@@ -1060,7 +1085,8 @@ mod tests {
                     assert_eq!(console.hit(x, KEYS_Y + KEY_H / 2.0), own, "{t}");
                 }
                 let c = initial(key.name);
-                assert!(c != 'R' && !crate::menu::takes(c), "{t}: {}", key.name);
+                let free = c != 'R' && c != TURN_KEY && !crate::menu::takes(c);
+                assert!(free, "{t}: {}", key.name);
                 assert_eq!(console.key(&c.to_string()), own, "{t}: {}", key.name);
             }
             let (x, y, ..) = crate::paper::RESET;
@@ -1076,6 +1102,7 @@ mod tests {
         assert_eq!(console.key("0"), Some(Action::Press(acc13::ZERO)));
         assert_eq!(console.key("g"), Some(Action::Press(acc13::GO)));
         assert_eq!(console.key("r"), Some(Action::Reset));
+        assert_eq!(console.key("t"), Some(Action::Turn));
         assert_eq!(console.key("x"), None);
         assert_eq!(console.key("Shift"), None);
     }

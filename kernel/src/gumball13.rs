@@ -166,14 +166,23 @@ pub fn level() -> Level {
 
     Level {
         title: "GUMBALL VENDOR NO. 13",
-        manual: &[
-            "1. THE SLOT TAKES COINS AND SLUGS ALIKE. THEY WAIT IN THE ESCROW, SIX AT MOST, AND LEAVE IT IN THE ORDER THEY WENT IN.",
-            "2. A TURN OF FEED LETS ONE FALL: INTO THE TILL WHILE FLAP RESTS AT 0, INTO THE TRAY AND BACK TO YOU WHILE IT RESTS AT 1.",
-            "3. A SLUG LEAVING THE ESCROW SETS FLAP TO 1. ANYTHING LANDING IN THE TRAY SETS IT BACK TO 0.",
-            "4. THE KNOB SETS RUN TO 1 AND TURNS FEED. WHILE RUN RESTS AT 1, EVERY TOKEN LEAVING THE ESCROW TURNS FEED AGAIN AND EVERY COIN LEAVING IT ADVANCES PAID. THE ESCROW RUNNING DRY SETS RUN TO 0.",
-            "5. PAID COMING ROUND RELEASES A GUMBALL.",
-            "6. A TOKEN TURNED AWAY VOIDS THE COUNT. IF ONE LANDS IN THE TRAY WHILE RUN AND PAID BOTH REST AT 1, PAID GOES BACK TO 0, THE TILL PASSES A COIN UP INTO THE ESCROW, AND FLAP IS SET TO 1 TO LET IT OUT.",
-            "7. THE LEVER SETS FLAP TO 1 AND TURNS FEED. IF IT FINDS THE ESCROW DRY, FLAP GOES BACK TO 0. IF PAID THEN RESTS AT 1, THE COUNT IS VOIDED AS IN 6 AND FEED TURNS AGAIN.",
+        parts: &[
+            ("COIN", "MONEY. TWO BUY A GUMBALL."),
+            ("SLUG", "NOT MONEY. IT BUYS NOTHING."),
+            (
+                "ESCROW",
+                "HOLDS WHAT YOU PUT IN, SIX AT MOST, IN THE ORDER IT WENT IN. IT IS STILL YOURS.",
+            ),
+            (
+                "KNOB",
+                "BUY. SETTLES ALL THAT WAITS: COINS ARE SPENT, SLUGS ARE HANDED BACK.",
+            ),
+            (
+                "LEVER",
+                "REFUND. HANDS BACK ONE THING THAT WAITS. IF NOTHING WAITS, A COIN SPENT THAT HAS BOUGHT NOTHING YET.",
+            ),
+            ("TILL", "KEEPS THE COINS THAT WERE SPENT."),
+            ("TRAY", "WHERE THINGS COME BACK TO YOU."),
         ],
         orders: vec![
             Order {
@@ -468,7 +477,7 @@ mod tests {
     }
 
     /// The whole of what one turn of the knob does, for everything the escrow
-    /// can hold. This is the manual nobody wrote: four instructions, one of
+    /// can hold. This is the sheet nobody wrote: four instructions, one of
     /// which writes to the end of the program.
     #[test]
     fn what_a_turn_pays_is_decided_by_what_waits() {
