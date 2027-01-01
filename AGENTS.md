@@ -40,11 +40,11 @@ a computer is in the machine and how much is still in the player's hand:
 
 1. a **register**: it holds a number the player chose (No. 2);
 2. a **branch**: it does one of two things, and what it holds says which (No. 3);
-3. a **loop**: one press runs many steps;
+3. a **loop**: one press runs many steps (No. 4);
 4. a **stored program**: what it holds is run as instructions;
 5. a **program as data**: the running program writes the store it runs from.
 
-Three and on are not built. Build the next rung as the last machine with one
+Four and on are not built. Build the next rung as the last machine with one
 honest part more; do not add mechanism that no rung needs, and take out what
 no level uses. A level that works only because a part falls short of its own
 line in the manual is a broken machine, not a weird one, and has no place in
@@ -65,14 +65,15 @@ sold). The rest are things to make it do, which the manual says nothing about.
 They reckon no money and are asked of the machine's bookkeeping: a wheel, or
 several read together as the figures of one number, the highest place first.
 A `Read` is a reading to leave it at, a `Round` is to send its highest wheel
-on from its last figure, and an `Always` is a `Read` by one tape from every
+on from its last figure, a `Run` is to have one input send a wheel on by so
+many figures, and an `Always` is a `Read` by one tape from every
 one of the level's `starts`. A session works the tape on the machine from every
 start at once; the player looks at one of them, and every order but an
 `Always` is judged on the first, the machine as built. Nothing reckons money:
 nobody is asked what they paid or what they got back.
 
 Each level has a module of its own and a place in `wm_kernel::levels()`.
-There are two. Gumball Vendor No. 2 (`gumball2.rs`) is the register: a coin
+There are three. Gumball Vendor No. 2 (`gumball2.rs`) is the register: a coin
 waits in an escrow with room for one (a second comes straight back), the knob
 drops it in the till, a counter for the owner counts what lands there, and an
 empty globe has the till pass the coin back up. The counter is two wheels of
@@ -82,7 +83,16 @@ more on the counter with the same coin: the machine is a clicker. No. 3
 (`gumball3.rs`) is that machine, built by the same function, with one small
 wheel for a counter, one gumball, and a safeguard: the till passes nothing up
 while the wheel reads 0. The
-turn that brings the wheel round keeps the coin, and that is the branch. Give a new
+turn that brings the wheel round keeps the coin, and that is the branch. No. 4
+(`gumball4.rs`) is No. 3 with an escrow that has room for two and one linkage
+more: a coin landing in the till calls the next one down, so one turn spends
+both. Sold out, a coin the till puts back is a coin that waits. One coin is
+back too late to be called and the knob is a step, as on No. 3; two go round
+after each other, counted at every landing, until the wheel comes round and
+the safeguard has the till keep one. It rests at 1 with one coin waiting:
+that is the loop, and the branch is what ends it. Mended, its two coins go
+round for ever, so `level::shortest` counts a tape that jams as doing
+nothing. Give a new
 level a test that pins a shortest program for every order with
 `level::shortest`, one that shows its guarantee holds when it is used as
 intended, and one that mends it and shows no order can then be done. On
@@ -97,7 +107,8 @@ describing either as general.
 The view (`web/src/view.rs`) draws a machine cut away, from its table. It
 knows no level by name, but it has room for only one shape of machine: one
 slot, one chute with a shaft under it to the tray, one hopper fed by it in a
-box beside the shaft with a lift back up, one dial or one counter of two
+box beside the shaft with a lift back up (and a rod from the box to the
+chute's foot where a token landing there lets the next one go), one dial or one counter of two
 drums (wheels that carry are a counter), a knob, a lever, and one feeler in
 the globe's pipe for what answers its giving nothing. Its tests fail a
 machine that needs more. Every linkage that moves something is a rod from

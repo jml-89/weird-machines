@@ -31,6 +31,12 @@ pub const STOCK: u32 = 1;
 /// The reading the last order wants left, whatever TAKINGS read before.
 pub const SET: u32 = 3;
 
+/// What the manual says of the part this vendor has and No. 2 has not.
+pub(crate) const SAFEGUARD: (&str, &str) = (
+    "SAFEGUARD",
+    "THE TILL HANDS BACK NO COIN WHEN IT HAS TAKEN NONE.",
+);
+
 /// This vendor as it stands when its globe was filled with `stock` and
 /// TAKINGS reads `taken`.
 fn vendor(stock: u32, taken: u8) -> Machine {
@@ -39,10 +45,6 @@ fn vendor(stock: u32, taken: u8) -> Machine {
 
 pub fn level() -> Level {
     const FIGURES: [&str; PLACES as usize] = ["0", "1", "2", "3", "4", "5"];
-    const SAFEGUARD: (&str, &str) = (
-        "SAFEGUARD",
-        "THE TILL HANDS BACK NO COIN WHEN IT HAS TAKEN NONE.",
-    );
     const MANUAL: [(&str, &str); 8] = [
         PARTS[0], PARTS[1], PARTS[2], PARTS[3], PARTS[4], PARTS[5], PARTS[6], SAFEGUARD,
     ];

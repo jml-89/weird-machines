@@ -302,7 +302,8 @@ pub(crate) mod tests {
     }
 
     /// Every tape on `level`, whose globe has gumballs yet to sell, until
-    /// the globe is empty: the knob is never turned on an empty globe. Only
+    /// the globe is empty: the globe is never asked for a gumball it has not
+    /// got, by a knob turned on it empty or on more coins than it has left. Only
     /// what the manual promises is kept of its orders, and every machine met
     /// on the way is handed to `check`.
     pub(crate) fn with_gumballs_to_sell(mut level: Level, check: impl Fn(&Session)) {
@@ -321,7 +322,10 @@ pub(crate) mod tests {
             }
             for input in [COIN, KNOB, LEVER] {
                 let mut next = session.clone();
-                next.press(input);
+                let asked_in_vain = Event::Empty { hopper: GUMBALLS };
+                if next.press(input).contains(&asked_in_vain) {
+                    continue;
+                }
                 check(&next);
                 if seen.insert(key(&next)) {
                     todo.push(next);

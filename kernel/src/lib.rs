@@ -20,6 +20,7 @@
 
 pub mod gumball2;
 pub mod gumball3;
+pub mod gumball4;
 pub mod level;
 pub mod machine;
 
@@ -31,7 +32,7 @@ pub use machine::{
 
 /// Every machine in the game, in the order the player meets them.
 pub fn levels() -> Vec<Level> {
-    vec![gumball2::level(), gumball3::level()]
+    vec![gumball2::level(), gumball3::level(), gumball4::level()]
 }
 
 /// What must be true of every machine, whichever it is. A new level that
@@ -100,6 +101,10 @@ mod tests {
                     }
                     Goal::Round { wheel: w } => {
                         wheel(*w);
+                    }
+                    Goal::Run { wheel: w, clicks } => {
+                        wheel(*w);
+                        assert!(*clicks > 1, "{t}: {o}");
                     }
                     // Each figure of the reading is one its wheel has.
                     Goal::Read { wheels, at } | Goal::Always { wheels, at } => {

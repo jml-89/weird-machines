@@ -3,8 +3,9 @@
 //! what each part is meant to do, and a guarantee it is meant to uphold. Every
 //! part does what is said of it. The first orders are the guarantee, and it
 //! does not hold: each can be broken. The rest are things to make the machine
-//! do: a reading to leave its bookkeeping at, a wheel to bring round, or one
-//! tape that leaves the reading wherever it began. A session is one sitting at it.
+//! do: a reading to leave its bookkeeping at, a wheel to bring round, a run
+//! of steps at one input, or one tape that leaves the reading wherever it
+//! began. A session is one sitting at it.
 
 use crate::machine::{Dest, Dir, Event, HopperId, InputId, Machine, WheelId};
 
@@ -116,6 +117,9 @@ pub enum Goal {
     /// Of several read together it is the highest place: that one comes
     /// round when the whole number does.
     Round { wheel: WheelId },
+    /// Have one input send `wheel` on by at least `clicks` figures: more
+    /// steps than a hand worked.
+    Run { wheel: WheelId, clicks: u32 },
     /// Leave `wheels` reading `at` by one tape, from every start the level
     /// has.
     Always { wheels: Vec<WheelId>, at: u32 },
@@ -160,6 +164,11 @@ impl Goal {
                     dir: Dir::Forward,
                 };
                 events.contains(&round)
+            }
+            Goal::Run { wheel, clicks } => {
+                let on = Dir::Forward;
+                let sent = |e: &&Event| matches!(**e, Event::Click { wheel: w, dir, .. } if (w, dir) == (*wheel, on));
+                events.iter().filter(sent).count() >= *clicks as usize
             }
             Goal::Read { .. } => self.left(tally),
             Goal::Always { .. } => all.iter().all(|tally| self.left(tally)),
@@ -376,6 +385,8 @@ pub(crate) const SEARCH_DEPTH: usize = 16;
 
 /// A shortest tape that does order number `order`, worked from every start
 /// the level has. `None` if nothing of [`SEARCH_DEPTH`] inputs or fewer does.
+/// A tape that jams the machine from any start has done nothing: what a
+/// cascade happened to leave when it was stopped is no reading.
 #[cfg(test)]
 pub(crate) fn shortest(level: &Level, order: usize) -> Option<Vec<InputId>> {
     use crate::machine::Kind;
@@ -408,6 +419,7 @@ pub(crate) fn shortest(level: &Level, order: usize) -> Option<Vec<InputId>> {
         for input in (0..machine.inputs.len()).map(InputId) {
             let mut next = Vec::with_capacity(all.len());
             let mut built = Vec::new();
+            let mut jammed = false;
             for (i, ((wheels, hoppers, chutes), tally)) in all.iter().enumerate() {
                 for (wheel, &pos) in machine.wheels.iter_mut().zip(wheels) {
                     wheel.pos = pos;
@@ -420,11 +432,15 @@ pub(crate) fn shortest(level: &Level, order: usize) -> Option<Vec<InputId>> {
                 }
                 let mut tally = tally.clone();
                 let events = machine.press(input);
+                jammed |= events.contains(&Event::Jam);
                 tally.note(&events);
                 next.push((rest(&machine), tally));
                 if i == 0 {
                     built = events;
                 }
+            }
+            if jammed {
+                continue;
             }
             let mut tape = tape.clone();
             tape.push(input);
