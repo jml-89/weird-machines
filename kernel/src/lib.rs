@@ -1,7 +1,7 @@
 //! The weird-machines kernel: every rule of the game, and nothing about how it
 //! is shown or heard.
 //!
-//! A machine is made of wheels and linkages and obeys three laws:
+//! A machine is made of wheels and linkages and obeys four laws:
 //!
 //! 1. **Wheels wrap.** A wheel has a fixed number of positions; going past
 //!    either end comes back round.
@@ -9,21 +9,31 @@
 //!    compare, and it cannot sense a range.
 //! 3. **Linkages are conditional nudges.** When something happens, and no pawl
 //!    objects, wheels are nudged. Nudges cascade.
+//! 4. **Chutes are blind.** A chute keeps its tokens in the order they came
+//!    and lets the first one go without knowing what it is. A linkage can
+//!    feel what it was only once it has left.
 
 pub mod gumball;
 pub mod gumball11;
 pub mod gumball12;
+pub mod gumball13;
 pub mod level;
 pub mod machine;
 
-pub use level::{runs, Goal, Level, Order, Run, Session, Verdict};
+pub use level::{runs, Cost, Goal, Item, Level, Order, Run, Session, Tally, Verdict};
 pub use machine::{
-    Dir, Effect, Event, Hopper, HopperId, InputId, Linkage, Machine, Notch, Trigger, Wheel, WheelId,
+    Chute, ChuteId, Dest, Dir, Effect, Event, Hopper, HopperId, InputId, Kind, Linkage, Machine,
+    Notch, Trigger, Wheel, WheelId,
 };
 
 /// Every machine in the game, in the order the player meets them.
 pub fn levels() -> Vec<Level> {
-    vec![gumball::level(), gumball11::level(), gumball12::level()]
+    vec![
+        gumball::level(),
+        gumball11::level(),
+        gumball12::level(),
+        gumball13::level(),
+    ]
 }
 
 /// What must be true of every machine, whichever it is. A new level that
@@ -41,19 +51,40 @@ mod tests {
             for w in &m.wheels {
                 assert!(w.size >= 2 && w.pos < w.size, "{t}: wheel {}", w.name);
             }
+            let hopper = |h: HopperId| assert!(h.0 < m.hoppers.len(), "{t}: {h:?}");
+            let chute = |c: ChuteId| assert!(c.0 < m.chutes.len(), "{t}: {c:?}");
+            let kind = |k: Kind| assert!(k.0 < m.kinds.len(), "{t}: {k:?}");
+            let dest = |d: Dest| match d {
+                Dest::Hopper(h) => hopper(h),
+                Dest::Out => {}
+            };
+            for c in &m.chutes {
+                assert!(c.holds.len() <= c.room, "{t}: {} is overfull", c.name);
+                c.holds.iter().for_each(|&k| kind(k));
+            }
             assert!(!level.orders.is_empty(), "{t}: nothing to do");
             for order in &level.orders {
                 let o = order.text;
-                assert!(order.goal.cost().0 < m.inputs.len(), "{t}: {o}");
-                let hoppers: Vec<HopperId> = match &order.goal {
-                    Goal::Empty { hopper, .. } | Goal::Price { hopper, .. } => vec![*hopper],
+                match order.goal.cost() {
+                    Cost::Worked(input) => assert!(input.0 < m.inputs.len(), "{t}: {o}"),
+                    Cost::Kept { kind: k, hopper: h } => {
+                        kind(k);
+                        hopper(h);
+                    }
+                }
+                match &order.goal {
+                    Goal::Empty { hopper: h, .. } | Goal::Price { hopper: h, .. } => hopper(*h),
                     Goal::Pull { input, runs, .. } => {
                         assert!(input.0 < m.inputs.len(), "{t}: {o}");
                         assert!(runs.iter().all(|r| r.count > 0), "{t}: {o}");
-                        runs.iter().map(|r| r.hopper).collect()
+                        for run in runs {
+                            match run.item {
+                                Item::Hopper(h) => hopper(h),
+                                Item::Token(k) => kind(k),
+                            }
+                        }
                     }
-                };
-                assert!(hoppers.iter().all(|h| h.0 < m.hoppers.len()), "{t}: {o}");
+                }
             }
             for k in &m.linkages {
                 match k.trigger {
@@ -61,6 +92,12 @@ mod tests {
                     Trigger::Wrap { wheel: w, .. } => {
                         wheel(w);
                     }
+                    Trigger::Leaves { chute: c, kind: k } => {
+                        chute(c);
+                        kind(k);
+                    }
+                    Trigger::Lands { at } => dest(at),
+                    Trigger::Dry { chute: c } => chute(c),
                 }
                 for n in &k.pawls {
                     assert!(n.at < wheel(n.wheel).size, "{t}: {n:?} is off its wheel");
@@ -70,8 +107,14 @@ mod tests {
                         Effect::Nudge { wheel: w, .. } => {
                             wheel(w);
                         }
-                        Effect::Release { hopper } => {
-                            assert!(hopper.0 < m.hoppers.len(), "{t}: {hopper:?}")
+                        Effect::Release { hopper: h } => hopper(h),
+                        Effect::Insert { chute: c, kind: k } => {
+                            chute(c);
+                            kind(k);
+                        }
+                        Effect::Fall { chute: c, to } => {
+                            chute(c);
+                            dest(to);
                         }
                     }
                 }
@@ -88,12 +131,16 @@ mod tests {
     }
 
     /// Nothing the player can do, from anywhere they can get to, jams one.
-    /// Only the wheels need telling apart: a hopper never moves a wheel, so
-    /// what it holds cannot change whether a cascade settles.
+    /// Only the wheels and chutes need telling apart: a hopper never moves a
+    /// wheel, so what it holds cannot change whether a cascade settles.
     #[test]
     fn no_machine_can_be_jammed() {
         for level in levels() {
-            let key = |m: &Machine| -> Vec<u8> { m.wheels.iter().map(|w| w.pos).collect() };
+            let key = |m: &Machine| {
+                let wheels: Vec<u8> = m.wheels.iter().map(|w| w.pos).collect();
+                let chutes: Vec<_> = m.chutes.iter().map(|c| c.holds.clone()).collect();
+                (wheels, chutes)
+            };
             let mut seen = HashSet::new();
             let mut todo = vec![level.machine.clone()];
             while let Some(machine) = todo.pop() {

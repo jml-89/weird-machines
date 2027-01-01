@@ -2,12 +2,21 @@
 //! manual says cannot be done, for the player to do. A session is one sitting
 //! at it.
 
-use crate::machine::{Event, HopperId, InputId, Machine};
+use crate::machine::{Dest, Event, HopperId, InputId, Kind, Machine};
 
-/// So many tokens in a row out of one hopper.
+/// One thing that came out of the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    /// A token released from this hopper.
+    Hopper(HopperId),
+    /// A token of this kind, let back out of a chute.
+    Token(Kind),
+}
+
+/// So many of one thing in a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
-    pub hopper: HopperId,
+    pub item: Item,
     pub count: u32,
 }
 
@@ -15,61 +24,125 @@ pub struct Run {
 pub fn runs(events: &[Event]) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     for event in events {
-        if let Event::Drop { hopper, .. } = *event {
-            match runs.last_mut() {
-                Some(run) if run.hopper == hopper => run.count += 1,
-                _ => runs.push(Run { hopper, count: 1 }),
-            }
+        let item = match *event {
+            Event::Drop { hopper, .. } => Item::Hopper(hopper),
+            Event::Fall {
+                kind,
+                to: Dest::Out,
+                ..
+            } => Item::Token(kind),
+            _ => continue,
+        };
+        match runs.last_mut() {
+            Some(run) if run.item == item => run.count += 1,
+            _ => runs.push(Run { item, count: 1 }),
         }
     }
     runs
 }
 
+/// What a goal counts as the price of doing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cost {
+    /// Workings of this input.
+    Worked(InputId),
+    /// Tokens of this kind that have fallen into this hopper.
+    Kept { kind: Kind, hopper: HopperId },
+}
+
+/// What has been done to a machine since it was fresh, as far as any goal
+/// cares.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Tally {
+    /// How often each input has been worked.
+    worked: Vec<u32>,
+    /// How many tokens each hopper has released.
+    dropped: Vec<u32>,
+    /// For each hopper, how many tokens of each kind have fallen into it.
+    kept: Vec<Vec<u32>>,
+}
+
+impl Tally {
+    pub fn new(machine: &Machine) -> Self {
+        Tally {
+            worked: vec![0; machine.inputs.len()],
+            dropped: vec![0; machine.hoppers.len()],
+            kept: vec![vec![0; machine.kinds.len()]; machine.hoppers.len()],
+        }
+    }
+
+    fn note(&mut self, events: &[Event]) {
+        for event in events {
+            match *event {
+                Event::Input { input } => self.worked[input.0] += 1,
+                Event::Drop { hopper, .. } => self.dropped[hopper.0] += 1,
+                Event::Fall {
+                    kind,
+                    to: Dest::Hopper(hopper),
+                    ..
+                } => self.kept[hopper.0][kind.0] += 1,
+                _ => {}
+            }
+        }
+    }
+
+    pub fn spent(&self, cost: Cost) -> u32 {
+        match cost {
+            Cost::Worked(input) => self.worked[input.0],
+            Cost::Kept { kind, hopper } => self.kept[hopper.0][kind.0],
+        }
+    }
+
+    /// How many tokens this hopper has released.
+    pub fn dropped(&self, hopper: HopperId) -> u32 {
+        self.dropped[hopper.0]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Goal {
-    /// The manual says emptying `hopper` takes `claimed` workings of `cost`.
-    /// Empty it for fewer.
+    /// The manual says emptying `hopper` costs `claimed`. Empty it for less.
     Empty {
         hopper: HopperId,
-        cost: InputId,
+        cost: Cost,
         claimed: u32,
     },
-    /// The manual says each token out of `hopper` takes `each` workings of
-    /// `cost`. Have more out than that has paid for.
+    /// The manual says each token out of `hopper` costs `each`. Have more out
+    /// than that has paid for.
     Price {
         hopper: HopperId,
-        cost: InputId,
+        cost: Cost,
         each: u32,
     },
-    /// Make one working of `input` pay out exactly `runs`, with `cost` worked
-    /// fewer than `under` times since the reset.
+    /// Make one working of `input` pay out exactly `runs`, having spent less
+    /// than `under` since the reset.
     Pull {
         input: InputId,
         runs: Vec<Run>,
-        cost: InputId,
+        cost: Cost,
         under: u32,
     },
 }
 
 impl Goal {
-    /// The input whose workings this goal counts.
-    pub fn cost(&self) -> InputId {
+    /// What this goal counts as spent.
+    pub fn cost(&self) -> Cost {
         match *self {
             Goal::Empty { cost, .. } | Goal::Price { cost, .. } | Goal::Pull { cost, .. } => cost,
         }
     }
 
-    /// What `input` settled, if anything. `fresh` is the machine as the level
-    /// gives it, `machine` is it now, `events` are what `input` caused and
-    /// `spent` counts this goal's cost input so far, `input` included.
+    /// What `input` settled, if anything. `machine` is the machine now,
+    /// `events` are what `input` caused and `tally` is everything done since
+    /// the machine was fresh, `input` included.
     fn judge(
         &self,
-        fresh: &Machine,
         machine: &Machine,
         input: Option<InputId>,
         events: &[Event],
-        spent: u32,
+        tally: &Tally,
     ) -> Verdict {
+        let spent = tally.spent(self.cost());
         match self {
             Goal::Empty {
                 hopper, claimed, ..
@@ -79,8 +152,7 @@ impl Goal {
                 _ => Verdict::Open,
             },
             Goal::Price { hopper, each, .. } => {
-                let out = fresh.hopper(*hopper).count - machine.hopper(*hopper).count;
-                if out * each > spent {
+                if tally.dropped(*hopper) * each > spent {
                     Verdict::Falsified { cost: spent }
                 } else {
                     Verdict::Open
@@ -121,7 +193,7 @@ pub struct Level {
 pub enum Verdict {
     /// Not settled yet.
     Open,
-    /// Done, against what the manual says, for this many of the cost input.
+    /// Done, against what the manual says, for this much.
     Falsified { cost: u32 },
     /// The hopper was emptied, and the manual was right about the price.
     Upheld { cost: u32 },
@@ -132,6 +204,7 @@ pub struct Session {
     level: Level,
     machine: Machine,
     tape: Vec<InputId>,
+    tally: Tally,
     /// One for each order, for this attempt. Once settled a verdict stands
     /// until the reset: nothing done afterwards changes it.
     verdicts: Vec<Verdict>,
@@ -145,6 +218,7 @@ impl Session {
         let machine = level.machine.clone();
         let orders = level.orders.len();
         let mut session = Session {
+            tally: Tally::new(&machine),
             level,
             machine,
             tape: Vec::new(),
@@ -171,6 +245,7 @@ impl Session {
     pub fn press(&mut self, input: InputId) -> Vec<Event> {
         self.tape.push(input);
         let events = self.machine.press(input);
+        self.tally.note(&events);
         self.settle(Some(input), &events);
         events
     }
@@ -179,6 +254,7 @@ impl Session {
     pub fn reset(&mut self) {
         self.machine = self.level.machine.clone();
         self.tape.clear();
+        self.tally = Tally::new(&self.machine);
         self.verdicts.fill(Verdict::Open);
         self.settle(None, &[]);
     }
@@ -188,11 +264,7 @@ impl Session {
             if self.verdicts[i] != Verdict::Open {
                 continue;
             }
-            let spent = self.presses(order.goal.cost());
-            let verdict =
-                order
-                    .goal
-                    .judge(&self.level.machine, &self.machine, input, events, spent);
+            let verdict = order.goal.judge(&self.machine, input, events, &self.tally);
             self.verdicts[i] = verdict;
             let shorter = |old: &Vec<InputId>| self.tape.len() < old.len();
             if matches!(verdict, Verdict::Falsified { .. })
@@ -205,6 +277,11 @@ impl Session {
 
     pub fn presses(&self, input: InputId) -> u32 {
         self.tape.iter().filter(|&&i| i == input).count() as u32
+    }
+
+    /// What this attempt has cost so far, as `cost` counts it.
+    pub fn spent(&self, cost: Cost) -> u32 {
+        self.tally.spent(cost)
     }
 
     /// How order number `order` stands in this attempt.
@@ -222,46 +299,58 @@ impl Session {
     }
 }
 
-/// The fewest workings of its cost input that settle order number `order`, and
-/// a shortest tape that does it for that many. `None` if nothing does.
+/// The least that settles order number `order`, as its goal counts the cost,
+/// and a shortest tape that does it for that much. `None` if nothing does.
 #[cfg(test)]
 pub(crate) fn cheapest(level: &Level, order: usize) -> Option<(u32, Vec<InputId>)> {
     use std::cmp::Reverse;
     use std::collections::{BinaryHeap, HashMap};
 
-    let key = |m: &Machine| -> (Vec<u8>, Vec<u32>) {
+    // Two tapes that leave the wheels, hoppers and chutes alike, with as
+    // much released from each hopper, can do the same from there on. Neither
+    // way of counting the cost ever goes down, so the dearer one can be
+    // dropped.
+    type Key = (Vec<u8>, Vec<u32>, Vec<Vec<Kind>>, Vec<u32>);
+    let key = |m: &Machine, t: &Tally| -> Key {
         (
             m.wheels.iter().map(|w| w.pos).collect(),
             m.hoppers.iter().map(|h| h.count).collect(),
+            m.chutes
+                .iter()
+                .map(|c| c.holds.iter().copied().collect())
+                .collect(),
+            t.dropped.clone(),
         )
     };
     let goal = &level.orders[order].goal;
     let fresh = &level.machine;
+    let start = Tally::new(fresh);
     let settled = |verdict: Verdict| verdict != Verdict::Open;
-    if settled(goal.judge(fresh, fresh, None, &[], 0)) {
+    if settled(goal.judge(fresh, None, &[], &start)) {
         return Some((0, Vec::new()));
     }
-    // A node is a machine and the tape that got it there; `None` for the
-    // machine marks a tape that settled the order.
-    let mut nodes = vec![(Some(fresh.clone()), Vec::new())];
-    let mut best = HashMap::from([(key(fresh), (0u32, 0usize))]);
+    // A node is a machine, what has been done to it and the tape that did
+    // it; `None` for the machine marks a tape that settled the order.
+    let mut best = HashMap::from([(key(fresh, &start), (0u32, 0usize))]);
+    let mut nodes = vec![(Some((fresh.clone(), start)), Vec::new())];
     let mut heap = BinaryHeap::from([Reverse((0u32, 0usize, 0usize))]);
 
     while let Some(Reverse((cost, len, node))) = heap.pop() {
-        let (machine, tape) = nodes[node].clone();
-        let Some(machine) = machine else {
+        let (state, tape) = nodes[node].clone();
+        let Some((machine, tally)) = state else {
             return Some((cost, tape));
         };
-        if best[&key(&machine)] < (cost, len) {
+        if best[&key(&machine, &tally)] < (cost, len) {
             continue;
         }
         for input in (0..machine.inputs.len()).map(InputId) {
-            let mut next = machine.clone();
+            let (mut next, mut tally) = (machine.clone(), tally.clone());
             let events = next.press(input);
-            let reached = (cost + u32::from(input == goal.cost()), len + 1);
+            tally.note(&events);
+            let reached = (tally.spent(goal.cost()), len + 1);
             let mut tape = tape.clone();
             tape.push(input);
-            if settled(goal.judge(fresh, &next, Some(input), &events, reached.0)) {
+            if settled(goal.judge(&next, Some(input), &events, &tally)) {
                 nodes.push((None, tape));
                 heap.push(Reverse((reached.0, reached.1, nodes.len() - 1)));
                 continue;
@@ -270,10 +359,12 @@ pub(crate) fn cheapest(level: &Level, order: usize) -> Option<(u32, Vec<InputId>
             if matches!(goal, Goal::Pull { under, .. } if reached.0 >= *under) {
                 continue;
             }
-            let seen = best.entry(key(&next)).or_insert((u32::MAX, usize::MAX));
+            let seen = best
+                .entry(key(&next, &tally))
+                .or_insert((u32::MAX, usize::MAX));
             if reached < *seen {
                 *seen = reached;
-                nodes.push((Some(next), tape));
+                nodes.push((Some((next, tally)), tape));
                 heap.push(Reverse((reached.0, reached.1, nodes.len() - 1)));
             }
         }

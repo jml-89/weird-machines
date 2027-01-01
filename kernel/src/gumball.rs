@@ -3,7 +3,7 @@
 //! The designer meant "the knob needs two coins of credit". A pawl can only
 //! sense one position, so what got built is "the knob is locked at 0".
 
-use crate::level::{Goal, Level, Order};
+use crate::level::{Cost, Goal, Level, Order};
 use crate::machine::{
     Dir, Effect, Hopper, HopperId, InputId, Linkage, Machine, Notch, Trigger, Wheel, WheelId,
 };
@@ -29,7 +29,7 @@ pub fn level() -> Level {
             text: "A GUMBALL COSTS 2 COINS. EMPTYING THE GLOBE COSTS 20.",
             goal: Goal::Empty {
                 hopper: GLOBE,
-                cost: COIN,
+                cost: Cost::Worked(COIN),
                 claimed: GLOBE_HOLDS * PRICE as u32,
             },
         }],
@@ -43,6 +43,8 @@ pub fn level() -> Level {
                 name: "GLOBE",
                 count: GLOBE_HOLDS,
             }],
+            chutes: vec![],
+            kinds: vec![],
             inputs: vec!["COIN", "KNOB"],
             linkages: vec![
                 Linkage {

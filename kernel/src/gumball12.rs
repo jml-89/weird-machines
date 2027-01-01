@@ -17,7 +17,7 @@
 //!   The borrow knocks the cam past rest and the crank goes round a second
 //!   time, with both wheels now reading 9.
 
-use crate::level::{Goal, Level, Order, Run};
+use crate::level::{Cost, Goal, Item, Level, Order, Run};
 use crate::machine::{
     Dir, Effect, Hopper, HopperId, InputId, Linkage, Machine, Notch, Trigger, Wheel, WheelId,
 };
@@ -103,9 +103,12 @@ fn pull(text: &'static str, runs: &[(HopperId, u32)]) -> Order {
             input: LEVER,
             runs: runs
                 .iter()
-                .map(|&(hopper, count)| Run { hopper, count })
+                .map(|&(hopper, count)| Run {
+                    item: Item::Hopper(hopper),
+                    count,
+                })
                 .collect(),
-            cost: COIN,
+            cost: Cost::Worked(COIN),
             under: BUDGET,
         },
     }
@@ -193,7 +196,7 @@ pub fn level() -> Level {
                 text: "A JAWBREAKER COSTS TEN COINS.",
                 goal: Goal::Price {
                     hopper: JAWBREAKERS,
-                    cost: COIN,
+                    cost: Cost::Worked(COIN),
                     each: PLACES as u32,
                 },
             },
@@ -252,6 +255,8 @@ pub fn level() -> Level {
                     count: TILL_HOLDS,
                 },
             ],
+            chutes: vec![],
+            kinds: vec![],
             inputs: vec!["COIN", "KNOB", "LEVER"],
             linkages,
         },
@@ -287,7 +292,13 @@ mod tests {
     }
 
     fn paid(events: &[Event]) -> Vec<(HopperId, u32)> {
-        runs(events).iter().map(|r| (r.hopper, r.count)).collect()
+        runs(events)
+            .iter()
+            .map(|r| match r.item {
+                Item::Hopper(hopper) => (hopper, r.count),
+                Item::Token(kind) => panic!("no chute to let {kind:?} out of"),
+            })
+            .collect()
     }
 
     fn letters(tape: &[InputId]) -> String {

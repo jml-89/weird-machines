@@ -7,7 +7,7 @@
 //! coin from coming round, and the carry cannot tell a debt being paid from
 //! ten coins going in.
 
-use crate::level::{Goal, Level, Order};
+use crate::level::{Cost, Goal, Level, Order};
 use crate::machine::{
     Dir, Effect, Hopper, HopperId, InputId, Linkage, Machine, Notch, Trigger, Wheel, WheelId,
 };
@@ -46,7 +46,7 @@ pub fn level() -> Level {
             text: "A GUMBALL COSTS 2 COINS. ONE MAY BE HAD A COIN SHORT, AND NO MORE. EMPTYING THE GLOBE COSTS 23.",
             goal: Goal::Empty {
                 hopper: GLOBE,
-                cost: COIN,
+                cost: Cost::Worked(COIN),
                 // Two coins each, less the one owed when the last is taken short.
                 claimed: GLOBE_HOLDS * PRICE as u32 - 1,
             },
@@ -68,6 +68,8 @@ pub fn level() -> Level {
                 name: "GLOBE",
                 count: GLOBE_HOLDS,
             }],
+            chutes: vec![],
+            kinds: vec![],
             inputs: vec!["COIN", "KNOB", "LEVER"],
             linkages: vec![
                 Linkage {

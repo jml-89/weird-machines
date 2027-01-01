@@ -4,12 +4,15 @@
 //!
 //! Nothing here is particular to one machine. Dials, pawls and controls are
 //! laid out from the machine's own table; the only thing taken on trust is an
-//! input's name, which picks how its control is drawn.
+//! input's name, which picks how its control is drawn, unless the table shows
+//! it to be a slot.
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
-use wm_kernel::{Event, Goal, HopperId, InputId, Level, Notch, Session, Trigger, Verdict};
+use wm_kernel::{
+    Cost, Dest, Effect, Event, Goal, HopperId, InputId, Level, Notch, Session, Trigger, Verdict,
+};
 
 use crate::audio::{Audio, Sound};
 use crate::font::ADVANCE;
@@ -42,6 +45,8 @@ const ALARM: Rgba = rgb(0xd8452f);
 const GOOD: Rgba = rgb(0x3f7d4f);
 const WHITE: Rgba = [1.0, 1.0, 1.0, 1.0];
 const JAW: Rgba = rgb(0xf4efe2);
+const SLUG: Rgba = rgb(0x9aa0a6);
+const SLUG_DARK: Rgba = rgb(0x5d6166);
 const BALLS: [Rgba; 6] = [
     rgb(0xe0483e),
     rgb(0xf2b632),
@@ -68,14 +73,36 @@ const SMALL_R: f32 = 22.0;
 const SMALL_REACH: f32 = 12.0;
 const LOW_DIAL_Y: f32 = 462.0;
 const LOW_DIAL_MAX_R: f32 = 44.0;
+/// With a chute on the body, the dials keep to the strip on its right.
+const BESIDE_CHUTE: (f32, f32) = (252.0, 256.0);
+/// The least room a small dial needs along its row, and how far apart the
+/// rows are when there is more than one.
+const SMALL_ROOM: f32 = 126.0;
+const SMALL_PITCH: f32 = 82.0;
+/// A chute's tube: its middle, its top, and how far apart tokens rest in it.
+const TUBE: (f32, f32) = (142.0, 330.0);
+const TUBE_PITCH: f32 = 24.0;
+const CHIP_R: f32 = 10.0;
+/// The box beside the tube's foot, for a hopper the chute feeds.
+const TILL_BOX: (f32, f32, f32, f32) = (176.0, 442.0, 64.0, 46.0);
+const KEEP_SECS: f32 = 0.3;
 const CONTROL_Y: f32 = 552.0;
+/// Where the slot is, if there is one; each one more moves them all left by
+/// `SLOT_SHIFT` and stands `SLOT_STEP` to the right of the last.
 const SLOT_X: f32 = 178.0;
+const SLOT_SHIFT: f32 = 10.0;
+const SLOT_STEP: f32 = 66.0;
 const KNOB_X: f32 = 410.0;
 const LEVER_X: f32 = 478.0;
 const KNOB_R: f32 = 30.0;
 const CHUTE: (f32, f32) = (MACHINE_X, 556.0);
 const TRAY: (f32, f32, f32, f32) = (100.0, 636.0, 420.0, 50.0);
 const TRAY_R: f32 = 15.0;
+/// How many small tokens one row of the tray has places for.
+const TRAY_ROW: u32 = 20;
+
+/// How wide the line of keys under the machine may be.
+const KEYS_ROOM: f32 = 2.0 * MACHINE_X - 40.0;
 
 const PAPER: (f32, f32, f32, f32) = (590.0, 36.0, 654.0, 648.0);
 const PAPER_PAD: f32 = 26.0;
@@ -115,6 +142,9 @@ struct Control {
     input: InputId,
     name: &'static str,
     kind: Kind,
+    x: f32,
+    /// What a slot takes: the place of its kind of token among the machine's.
+    chip: usize,
     /// A knob's angle, eased towards `goal`. A lever's pull, and a coin's way
     /// into its slot, both fading from 1 to 0.
     at: f32,
@@ -125,12 +155,11 @@ struct Control {
 
 impl Control {
     fn hit(&self, x: f32, y: f32) -> bool {
-        let inside =
-            |cx: f32, hw: f32, hh: f32| (x - cx).abs() <= hw && (y - CONTROL_Y).abs() <= hh;
+        let inside = |hw: f32, hh: f32| (x - self.x).abs() <= hw && (y - CONTROL_Y).abs() <= hh;
         match self.kind {
-            Kind::Slot => inside(SLOT_X, 36.0, 36.0),
-            Kind::Knob => (x - KNOB_X).hypot(y - CONTROL_Y) <= KNOB_R + 12.0,
-            Kind::Lever => inside(LEVER_X, 22.0, 46.0),
+            Kind::Slot => inside(32.0, 36.0),
+            Kind::Knob => (x - self.x).hypot(y - CONTROL_Y) <= KNOB_R + 12.0,
+            Kind::Lever => inside(22.0, 46.0),
         }
     }
 }
@@ -159,6 +188,37 @@ struct Pawl {
     flash: f32,
 }
 
+/// Something that came out of the machine, as it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tok {
+    /// A token out of a hopper, and how many that hopper held once it had
+    /// gone.
+    Ball(HopperId, u32),
+    /// A token of this kind, counted among the machine's kinds, that has
+    /// been through a chute.
+    Chip(usize),
+}
+
+/// A chute as it is drawn: a tube, with what has been shown going into it.
+struct Tube {
+    name: &'static str,
+    room: usize,
+    /// What waits, the first in first: its kind, and how far above its
+    /// resting place it still is.
+    holds: VecDeque<(usize, f32)>,
+}
+
+impl Tube {
+    fn bottom(&self) -> f32 {
+        TUBE.1 + self.room as f32 * TUBE_PITCH
+    }
+
+    /// Where the first token in rests, and where one leaves from.
+    fn foot(&self) -> (f32, f32) {
+        (TUBE.0, self.bottom() - TUBE_PITCH / 2.0)
+    }
+}
+
 /// One line of the paper's fixed text.
 struct Line {
     x: f32,
@@ -179,6 +239,16 @@ pub struct View {
     /// What each hopper held to begin with, and its name.
     holds: Vec<u32>,
     hoppers: Vec<&'static str>,
+    /// Whether a chute feeds each hopper. One that is fed is a till: it has a
+    /// box beside the chute, and what it releases is drawn as the first kind
+    /// of token.
+    fed: Vec<bool>,
+    /// The machine's chute, if it has one.
+    tube: Option<Tube>,
+    /// How many tokens the tray has places for, and, where more than that
+    /// could come out, how many are left in it when a control is next worked.
+    tray_room: u32,
+    tray_keeps: Option<usize>,
     paper: Vec<Line>,
     /// Where each order's last line is, and the size it is set at.
     rows: Vec<Row>,
@@ -189,12 +259,14 @@ pub struct View {
     wait: f32,
     /// What each hopper still holds, as far as has been played back.
     in_globe: Vec<u32>,
-    /// What has landed, oldest first: its hopper, and how many that hopper
-    /// held once it had gone.
-    in_tray: Vec<(HopperId, u32)>,
-    /// The same for each token on its way to the tray, with its progress
-    /// from 0 to 1.
-    falling: VecDeque<(f32, HopperId, u32)>,
+    /// What has landed, oldest first.
+    in_tray: Vec<Tok>,
+    /// Each token on its way to the tray: its progress from 0 to 1, what it
+    /// is and where it set out from.
+    falling: VecDeque<(f32, Tok, (f32, f32))>,
+    /// Each token on its way from the chute's foot into a hopper's box: its
+    /// progress from 0 to 1 and its kind.
+    keeping: Vec<(f32, usize)>,
     /// Each order's verdict, as far as has been played back.
     verdicts: Vec<Verdict>,
     /// Whether the control being played back has moved anything yet.
@@ -220,31 +292,46 @@ impl View {
     pub fn new(level: &Level, index: usize, count: usize) -> View {
         let machine = &level.machine;
 
+        let strip = if machine.chutes.is_empty() {
+            DIALS
+        } else {
+            BESIDE_CHUTE
+        };
         let small = |size: u8| size <= SMALL_PLACES;
         let smalls = machine.wheels.iter().filter(|w| small(w.size)).count();
         let larges = machine.wheels.len() - smalls;
+        // Small dials share one row above the large ones. With no large ones
+        // they may have as many rows as they need.
+        let per_row = if larges > 0 {
+            smalls.max(1)
+        } else {
+            ((strip.1 / SMALL_ROOM) as usize).max(1)
+        };
         let (cy, max_r) = if smalls == 0 {
             (DIAL_Y, DIAL_MAX_R)
         } else {
             (LOW_DIAL_Y, LOW_DIAL_MAX_R)
         };
-        let room = DIALS.1 / larges.max(1) as f32;
+        let room = strip.1 / larges.max(1) as f32;
         let r = (room / 2.0 - 36.0).min(max_r);
         // A dial and the pawls on its right, centred together in their room.
         let spare = room - (2.0 * r + 9.0 + PAWL_REACH + 9.0);
-        let small_room = DIALS.1 / smalls.max(1) as f32;
         let (mut large, mut little) = (0, 0);
         let dials = machine
             .wheels
             .iter()
             .map(|w| {
                 let (cx, cy, r, reach) = if small(w.size) {
+                    let (row, col) = (little / per_row, little % per_row);
                     little += 1;
-                    let cx = DIALS.0 + small_room * (little as f32 - 0.5) + 20.0;
-                    (cx, SMALL_Y, SMALL_R, SMALL_REACH)
+                    let in_row = per_row.min(smalls - row * per_row);
+                    let small_room = strip.1 / in_row as f32;
+                    let cx = strip.0 + small_room * (col as f32 + 0.5) + 20.0;
+                    let cy = SMALL_Y + row as f32 * SMALL_PITCH;
+                    (cx, cy, SMALL_R, SMALL_REACH)
                 } else {
                     large += 1;
-                    let cx = DIALS.0 + room * (large - 1) as f32 + spare / 2.0 + 9.0 + r;
+                    let cx = strip.0 + room * (large - 1) as f32 + spare / 2.0 + 9.0 + r;
                     (cx, cy, r, PAWL_REACH)
                 };
                 Dial {
@@ -265,7 +352,7 @@ impl View {
         for linkage in &machine.linkages {
             let owner = match linkage.trigger {
                 Trigger::Input(input) => initial(machine.inputs[input.0]),
-                Trigger::Wrap { .. } => ' ',
+                _ => ' ',
             };
             pawls.extend(linkage.pawls.iter().map(|&notch| Pawl {
                 notch,
@@ -274,25 +361,67 @@ impl View {
             }));
         }
 
-        let controls = machine
-            .inputs
-            .iter()
-            .enumerate()
-            .map(|(i, &name)| Control {
-                input: InputId(i),
-                name,
-                kind: match name {
-                    "COIN" => Kind::Slot,
-                    "KNOB" => Kind::Knob,
-                    _ => Kind::Lever,
-                },
-                at: 0.0,
-                goal: 0.0,
-                shake: 0.0,
+        // An input that puts a token in a chute is a slot for that kind of
+        // token, whatever it is called.
+        let takes = |input: usize| {
+            let worked = Trigger::Input(InputId(input));
+            let mine = machine.linkages.iter().filter(|k| k.trigger == worked);
+            mine.flat_map(|k| &k.effects).find_map(|e| match *e {
+                Effect::Insert { kind, .. } => Some(kind.0),
+                _ => None,
+            })
+        };
+        let kind = |i: usize, name: &str| match name {
+            _ if takes(i).is_some() => Kind::Slot,
+            "COIN" => Kind::Slot,
+            "KNOB" => Kind::Knob,
+            _ => Kind::Lever,
+        };
+        let names = machine.inputs.iter().enumerate();
+        let slots = names.clone().filter(|&(i, n)| kind(i, n) == Kind::Slot);
+        let shift = SLOT_SHIFT * slots.count().saturating_sub(1) as f32;
+        let mut slot = 0;
+        let controls = names
+            .map(|(i, &name)| {
+                let kind = kind(i, name);
+                let x = match kind {
+                    Kind::Slot => {
+                        slot += 1;
+                        SLOT_X - shift + SLOT_STEP * (slot - 1) as f32
+                    }
+                    Kind::Knob => KNOB_X,
+                    Kind::Lever => LEVER_X,
+                };
+                Control {
+                    input: InputId(i),
+                    name,
+                    kind,
+                    x,
+                    chip: takes(i).unwrap_or(0),
+                    at: 0.0,
+                    goal: 0.0,
+                    shake: 0.0,
+                }
             })
             .collect();
 
+        let feeds = |h: usize| {
+            let into = Dest::Hopper(HopperId(h));
+            let mut effects = machine.linkages.iter().flat_map(|k| &k.effects);
+            effects.any(|e| matches!(*e, Effect::Fall { to, .. } if to == into))
+        };
+        let tube = machine.chutes.first().map(|c| Tube {
+            name: c.name,
+            room: c.room,
+            holds: c.holds.iter().map(|k| (k.0, 0.0)).collect(),
+        });
         let holds: Vec<u32> = machine.hoppers.iter().map(|h| h.count).collect();
+        // A machine with a chute can hand back more than it ever held: its
+        // tray has two rows of small places and is cleared a row at a time.
+        let (tray_room, tray_keeps) = match tube {
+            Some(_) => (2 * TRAY_ROW, Some(TRAY_ROW as usize)),
+            None => (holds.iter().sum(), None),
+        };
         let (paper, rows, ledger_y) = paper(level);
         View {
             index,
@@ -304,6 +433,11 @@ impl View {
             in_globe: holds.clone(),
             holds,
             hoppers: machine.hoppers.iter().map(|h| h.name).collect(),
+            fed: (0..machine.hoppers.len()).map(feeds).collect(),
+            tube,
+            tray_room,
+            tray_keeps,
+            keeping: Vec::new(),
             paper,
             rows,
             ledger_y,
@@ -406,16 +540,26 @@ impl View {
         for (t, ..) in &mut self.falling {
             *t += dt * pace / FALL_SECS;
         }
-        while let Some(&(t, hopper, left)) = self.falling.front() {
+        while let Some(&(t, tok, _)) = self.falling.front() {
             if t < 1.0 {
                 break;
             }
             self.falling.pop_front();
-            self.in_tray.push((hopper, left));
+            self.in_tray.push(tok);
+        }
+        for (t, _) in &mut self.keeping {
+            *t += dt * pace / KEEP_SECS;
+        }
+        self.keeping.retain(|&(t, _)| t < 1.0);
+        if let Some(tube) = &mut self.tube {
+            for (_, above) in &mut tube.holds {
+                *above -= *above * ease(18.0);
+            }
         }
 
         // Only pass judgement once everything the player did has been shown.
-        if self.queue.is_empty() && self.falling.is_empty() && self.verdicts != session.verdicts() {
+        let shown = self.queue.is_empty() && self.falling.is_empty() && self.keeping.is_empty();
+        if shown && self.verdicts != session.verdicts() {
             let news = |want: fn(&Verdict) -> bool| {
                 let fresh = self.verdicts.iter().zip(session.verdicts());
                 fresh.filter(|(old, new)| old != new && want(new)).count() > 0
@@ -435,15 +579,66 @@ impl View {
             Event::Input { input } => {
                 self.worked = false;
                 self.current = self.controls.iter().position(|c| c.input == input);
+                if let Some(keeps) = self.tray_keeps {
+                    let over = self.in_tray.len().saturating_sub(keeps);
+                    self.in_tray.drain(..over);
+                }
                 match self.current.map(|i| &mut self.controls[i]) {
                     Some(c) if c.kind == Kind::Slot => {
                         c.at = 1.0;
-                        audio.play(Sound::Coin);
+                        audio.play(if c.chip == 0 {
+                            Sound::Coin
+                        } else {
+                            Sound::Slug
+                        });
                         0.16
                     }
                     _ => 0.0,
                 }
             }
+            Event::Insert { kind, .. } => {
+                self.worked = true;
+                if let Some(tube) = &mut self.tube {
+                    // It comes in at the top and falls to the top of the pile.
+                    let above = tube.room.saturating_sub(tube.holds.len() + 1);
+                    tube.holds.push_back((kind.0, above as f32 * TUBE_PITCH));
+                }
+                0.0
+            }
+            Event::Refused { .. } => {
+                if let Some(i) = self.current {
+                    self.controls[i].shake = 1.0;
+                }
+                audio.play(Sound::Blocked);
+                0.25
+            }
+            Event::Fall { kind, to, .. } => {
+                self.worked = true;
+                let Some(tube) = &mut self.tube else {
+                    return 0.0;
+                };
+                tube.holds.pop_front();
+                for (_, above) in &mut tube.holds {
+                    *above += TUBE_PITCH;
+                }
+                match to {
+                    Dest::Out => {
+                        let foot = tube.foot();
+                        self.falling.push_back((0.0, Tok::Chip(kind.0), foot));
+                        audio.play(Sound::Drop);
+                    }
+                    Dest::Hopper(hopper) => {
+                        if let Some(held) = self.in_globe.get_mut(hopper.0) {
+                            *held += 1;
+                        }
+                        self.keeping.push((0.0, kind.0));
+                        audio.play(Sound::Keep);
+                    }
+                }
+                0.28
+            }
+            // A chute run dry is how a run of the feeder ends: not news.
+            Event::Dry { .. } => 0.0,
             Event::Click { wheel, dir, .. } => {
                 if let Some(d) = self.dials.get_mut(wheel.0) {
                     d.goal += match dir {
@@ -473,7 +668,14 @@ impl View {
                 self.worked = true;
                 if let Some(held) = self.in_globe.get_mut(hopper.0) {
                     *held = remaining;
-                    self.falling.push_back((0.0, hopper, remaining));
+                    // A till gives from its box; the globe, down the chute.
+                    let (tok, from) = if self.fed[hopper.0] {
+                        let (x, y, w, h) = TILL_BOX;
+                        (Tok::Chip(0), (x + w / 2.0, y + h / 2.0))
+                    } else {
+                        (Tok::Ball(hopper, remaining), CHUTE)
+                    };
+                    self.falling.push_back((0.0, tok, from));
                 }
                 audio.play(Sound::Drop);
                 0.28
@@ -526,10 +728,11 @@ impl View {
             .map(|c| format!("{}: {}", initial(c.name), c.name))
             .collect();
         keys.push("R: RESET".to_string());
-        g.text_centred(MACHINE_X, 702.0, 2.0, HINT, &keys.join("    "));
+        g.text_centred(MACHINE_X, 702.0, 2.0, HINT, &key_line(&keys));
 
         self.draw_globe(g);
         self.draw_body(g);
+        self.draw_tube(g);
         for (i, dial) in self.dials.iter().enumerate() {
             self.draw_dial(g, i, dial);
         }
@@ -570,6 +773,48 @@ impl View {
         let (cx, cy) = CHUTE;
         g.rrect(cx - 28.0, cy - 28.0, 56.0, 52.0, 8.0, STEEL_DARK);
         g.rect(cx - 22.0, cy - 22.0, 44.0, 3.0, STEEL);
+    }
+
+    /// The chute, what waits in it, and the box of any hopper it feeds.
+    fn draw_tube(&self, g: &mut Gfx) {
+        let Some(tube) = &self.tube else {
+            return;
+        };
+        let (x, top) = TUBE;
+        let bottom = tube.bottom();
+        g.text_centred(x, top - 24.0, 1.5, CREAM, tube.name);
+        g.rrect(
+            x - 17.0,
+            top - 6.0,
+            34.0,
+            bottom - top + 12.0,
+            8.0,
+            BRASS_DARK,
+        );
+        g.rect(x - 13.0, top - 2.0, 26.0, bottom - top + 4.0, GLASS);
+        for (i, &(kind, above)) in tube.holds.iter().enumerate() {
+            let y = bottom - TUBE_PITCH * (i as f32 + 0.5) - above;
+            chip(g, x, y, CHIP_R, kind);
+        }
+        // The way out, under the foot.
+        g.rect(x - 13.0, bottom + 6.0, 26.0, 8.0, STEEL_DARK);
+
+        let (bx, by, bw, bh) = TILL_BOX;
+        let centre = (bx + bw / 2.0, by + bh / 2.0);
+        for h in (0..self.fed.len()).filter(|&h| self.fed[h]) {
+            g.rrect(bx, by, bw, bh, 6.0, STEEL_DARK);
+            g.rect(bx + 6.0, by + 5.0, bw - 12.0, 3.0, STEEL);
+            g.text_centred(centre.0, by + 12.0, 1.5, HINT, self.hoppers[h]);
+            let held = self.in_globe[h].to_string();
+            g.text_centred(centre.0, by + 26.0, 2.0, CREAM, &held);
+        }
+        let foot = tube.foot();
+        for &(t, kind) in &self.keeping {
+            let ease = t * t * (3.0 - 2.0 * t);
+            let cx = foot.0 + (centre.0 - foot.0) * ease;
+            let cy = foot.1 + (by - 2.0 - foot.1) * ease;
+            chip(g, cx, cy, CHIP_R * (1.0 - 0.4 * t), kind);
+        }
     }
 
     fn draw_dial(&self, g: &mut Gfx, index: usize, dial: &Dial) {
@@ -648,16 +893,17 @@ impl View {
         let wobble = (self.clock * 60.0).sin() * c.shake;
         match c.kind {
             Kind::Slot => {
-                let (x, half) = (SLOT_X + wobble * 3.0, 28.0);
+                let (x, half) = (c.x + wobble * 3.0, 28.0);
                 g.rrect(x - half, y - half, 56.0, 56.0, 8.0, BRASS_DARK);
                 g.rrect(x - half + 4.0, y - half + 4.0, 48.0, 48.0, 6.0, BRASS);
                 g.rect(x - 4.0, y - half + 10.0, 8.0, 36.0, STEEL_DARK);
-                g.text_centred(SLOT_X, y + half + 4.0, 1.5, CREAM, c.name);
+                g.text_centred(c.x, y + half + 4.0, 1.5, CREAM, c.name);
                 if c.at > 0.0 {
                     let t = 1.0 - c.at;
                     let coin_y = y - half - 34.0 + t * 58.0;
-                    g.circle(x, coin_y, 13.0, alpha(BRASS_DARK, 1.0 - t * t));
-                    g.circle(x, coin_y, 10.0, alpha(BRASS, 1.0 - t * t));
+                    let (rim, face) = chip_colours(c.chip);
+                    g.circle(x, coin_y, 13.0, alpha(rim, 1.0 - t * t));
+                    g.circle(x, coin_y, 10.0, alpha(face, 1.0 - t * t));
                 }
             }
             Kind::Knob => {
@@ -688,14 +934,14 @@ impl View {
     /// smaller ones, so that what came out can still be read off in order.
     fn tray_slot(&self, i: u32) -> (f32, f32, f32) {
         let (x, y, w, h) = TRAY;
-        let all: u32 = self.holds.iter().sum();
+        let all = self.tray_room;
         let step = (w - 2.0 * TRAY_R - 16.0) / (all.max(2) - 1) as f32;
         if step >= 2.0 * TRAY_R {
             let bx = x + 8.0 + TRAY_R + i as f32 * step.min(40.0);
             return (bx, y + h / 2.0 + 1.0, TRAY_R);
         }
         let r = TRAY_R * 2.0 / 3.0;
-        let per_row = ((w - 16.0) / (2.0 * r)) as u32;
+        let per_row = TRAY_ROW;
         let (col, row) = (i % per_row, (i / per_row).min(1));
         let by = y + 4.0 + r + row as f32 * (h - 8.0 - 2.0 * r);
         (x + 8.0 + r + col as f32 * 2.0 * r, by, r)
@@ -705,18 +951,21 @@ impl View {
         let (x, y, w, h) = TRAY;
         g.rrect(x, y, w, h, 12.0, STEEL_DARK);
         // A token keeps the colour it had in the pile.
-        for (n, &(hopper, left)) in self.in_tray.iter().enumerate() {
+        let draw = |g: &mut Gfx, tok: Tok, x: f32, y: f32, r: f32| match tok {
+            Tok::Ball(hopper, left) => ball(g, x, y, r, token(hopper, left)),
+            Tok::Chip(kind) => chip(g, x, y, r, kind),
+        };
+        for (n, &tok) in self.in_tray.iter().enumerate() {
             let (bx, by, r) = self.tray_slot(n as u32);
-            ball(g, bx, by, r, token(hopper, left));
+            draw(g, tok, bx, by, r);
         }
-        for (k, &(t, hopper, left)) in self.falling.iter().enumerate() {
+        for (k, &(t, tok, (cx, cy))) in self.falling.iter().enumerate() {
             let n = (self.in_tray.len() + k) as u32;
             let (tx, ty, r) = self.tray_slot(n);
-            let (cx, cy) = CHUTE;
             let drop = (t * 1.5).min(1.0);
             let bx = cx + (tx - cx) * t;
             let by = cy + (ty - cy) * drop * drop;
-            ball(g, bx, by, r, token(hopper, left));
+            draw(g, tok, bx, by, r);
         }
     }
 
@@ -767,17 +1016,30 @@ impl View {
         let mut y = self.ledger_y;
         g.rect(x, y, inner, 2.0, INK_SOFT);
         y += 14.0;
+        let machine = session.machine();
         let cost = session.level().orders[0].goal.cost();
-        let spent = format!(
-            "{}S SPENT  {}",
-            session.machine().inputs[cost.0],
-            session.presses(cost)
-        );
+        let spent = match cost {
+            Cost::Worked(input) => {
+                format!(
+                    "{}S SPENT  {}",
+                    machine.inputs[input.0],
+                    session.spent(cost)
+                )
+            }
+            Cost::Kept { kind, .. } => {
+                format!("{}S KEPT  {}", machine.kinds[kind.0], session.spent(cost))
+            }
+        };
         let out = |h: usize| self.holds[h] - self.in_globe[h];
         let (scale, tally) = match self.holds.len() {
             1 => (2.0, format!("GUMBALLS OUT  {} / {}", out(0), self.holds[0])),
             n => {
-                let each = |h| format!("{} {}/{}", self.hoppers[h], out(h), self.holds[h]);
+                // A hopper that is fed has no stock to run down: say what
+                // it holds.
+                let each = |h| match self.fed[h] {
+                    true => format!("{} {}", self.hoppers[h], self.in_globe[h]),
+                    false => format!("{} {}/{}", self.hoppers[h], out(h), self.holds[h]),
+                };
                 (1.5, (0..n).map(each).collect::<Vec<_>>().join("   "))
             }
         };
@@ -883,6 +1145,27 @@ fn token(hopper: HopperId, under: u32) -> Rgba {
     }
 }
 
+/// The rim and the face of a token of this kind: the first kind is a coin,
+/// and anything else is a slug.
+fn chip_colours(kind: usize) -> (Rgba, Rgba) {
+    match kind {
+        0 => (BRASS_DARK, BRASS),
+        _ => (SLUG_DARK, SLUG),
+    }
+}
+
+/// A flat token. A slug is a washer: it has a hole in it.
+fn chip(g: &mut Gfx, x: f32, y: f32, r: f32, kind: usize) {
+    let (rim, face) = chip_colours(kind);
+    g.circle(x, y, r, rim);
+    g.circle(x, y, r * 0.76, face);
+    if kind == 0 {
+        g.circle(x - r * 0.28, y - r * 0.3, r * 0.2, alpha(WHITE, 0.4));
+    } else {
+        g.circle(x, y, r * 0.3, STEEL_DARK);
+    }
+}
+
 /// `text`, or as much of its end as fits in `cols` after a mark that some
 /// was left off.
 fn clip(text: &str, cols: usize) -> String {
@@ -976,9 +1259,22 @@ fn set(level: &Level, (scale, cols, line): (f32, usize, f32)) -> (Vec<Line>, Vec
     }) = level.orders.get(claims).map(|o| &o.goal)
     {
         y += gap * 1.5;
-        let (input, cost) = (level.machine.inputs[input.0], level.machine.inputs[cost.0]);
-        let heading =
-            format!("ORDERS. ONE PULL OF THE {input}, UNDER {under} {cost}S FROM A RESET:");
+        let machine = &level.machine;
+        let input = machine.inputs[input.0];
+        let heading = match *cost {
+            Cost::Worked(cost) => {
+                let cost = machine.inputs[cost.0];
+                format!("ORDERS. ONE PULL OF THE {input}, UNDER {under} {cost}S FROM A RESET:")
+            }
+            Cost::Kept { kind, .. } => {
+                let kind = machine.kinds[kind.0];
+                let few = match under {
+                    1 => format!("NO {kind}"),
+                    n => format!("UNDER {n} {kind}S"),
+                };
+                format!("ORDERS. ONE WORKING OF THE {input}, {few} KEPT SINCE A RESET:")
+            }
+        };
         for text in wrap(&heading, cols) {
             put(&mut lines, x, y, scale, ALARM, &text);
             y += line;
@@ -1026,6 +1322,13 @@ fn ball(g: &mut Gfx, x: f32, y: f32, r: f32, colour: Rgba) {
 
 fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// The keys, set as far apart as the stage to the left of the paper allows.
+fn key_line(keys: &[String]) -> String {
+    let fits = |line: &String| Gfx::text_width(line, 2.0) <= KEYS_ROOM;
+    let spaced = |gap: usize| keys.join(&" ".repeat(gap));
+    (2..=4).rev().map(spaced).find(fits).unwrap_or(spaced(1))
 }
 
 fn initial(name: &str) -> char {
@@ -1108,10 +1411,18 @@ mod tests {
 
     #[test]
     fn dials_and_their_pawls_stay_on_the_body() {
-        let (left, right) = (MACHINE_X - 200.0, MACHINE_X + 200.0);
+        let right = MACHINE_X + 200.0;
         for view in views() {
+            // A chute and the box at its foot have the left of the body.
+            let left = match view.tube {
+                Some(_) => TILL_BOX.0 + TILL_BOX.2,
+                None => MACHINE_X - 200.0,
+            };
+            let mut rows: Vec<f32> = view.dials.iter().map(|d| d.cy).collect();
+            rows.sort_by(f32::total_cmp);
+            rows.dedup();
             // Along each row, no dial runs into the one before it.
-            for row in [SMALL_Y, LOW_DIAL_Y, DIAL_Y] {
+            for row in rows {
                 let mut edge = left;
                 for dial in view.dials.iter().filter(|d| d.cy == row) {
                     let small = Face::of(dial.r).small;
@@ -1135,6 +1446,9 @@ mod tests {
             let larges = || view.dials.iter().filter(|d| !Face::of(d.r).small);
             for d in smalls() {
                 assert!(d.cy - reach(d) >= 298.0, "{} is off the top", d.name);
+                assert!(d.cy + reach(d) <= CONTROL_Y - KNOB_R - 3.0, "{}", d.name);
+                let clear = |o: &Dial| o.cy == d.cy || (o.cy - d.cy).abs() >= reach(o) + reach(d);
+                assert!(smalls().all(clear), "{} is under another", d.name);
             }
             for d in larges() {
                 let top = d.cy - d.r - 38.0;
@@ -1158,8 +1472,7 @@ mod tests {
     #[test]
     fn every_token_has_a_place_of_its_own_in_the_tray() {
         for view in views() {
-            let all: u32 = view.holds.iter().sum();
-            let slots: Vec<_> = (0..all).map(|i| view.tray_slot(i)).collect();
+            let slots: Vec<_> = (0..view.tray_room).map(|i| view.tray_slot(i)).collect();
             let (x, y, w, h) = TRAY;
             for (i, &(bx, by, r)) in slots.iter().enumerate() {
                 assert!(bx - r >= x && bx + r <= x + w && by - r >= y && by + r <= y + h);
@@ -1192,14 +1505,15 @@ mod tests {
             first.hit(RESET.0 + 10.0, RESET.1 + 10.0),
             Some(Action::Reset)
         );
-        let (x, y, ..) = tab_rect(1, 3);
+        let (x, y, ..) = tab_rect(1, levels().len());
         assert_eq!(first.hit(x + 10.0, y + 10.0), Some(Action::Level(1)));
         assert_eq!(first.hit(GLOBE.0, GLOBE.1), None);
     }
 
-    /// The view puts each kind of control in one fixed place, works inputs by
-    /// their initials and has three colours of token. A machine that needs
-    /// more than that fails here rather than on the stage.
+    /// The view has one place for a knob and one for a lever, room for two
+    /// slots and one chute with one box at its foot, works inputs by their
+    /// initials and has three colours of token. A machine that needs more than
+    /// that fails here rather than on the stage.
     #[test]
     fn every_control_can_be_reached_and_no_two_collide() {
         for (view, level) in views().iter().zip(levels()) {
@@ -1208,14 +1522,19 @@ mod tests {
                 level.machine.hoppers.len() <= 3,
                 "{t}: three kinds of token"
             );
+            assert!(level.machine.chutes.len() <= 1, "{t}: one chute");
+            let fed = view.fed.iter().filter(|&&fed| fed).count();
+            assert!(fed <= 1, "{t}: one box at the chute's foot");
+            let count = |kind| view.controls.iter().filter(|c| c.kind == kind).count();
+            assert!(count(Kind::Slot) <= 2 && count(Kind::Knob) <= 1 && count(Kind::Lever) <= 1);
             for c in &view.controls {
-                let x = match c.kind {
-                    Kind::Slot => SLOT_X,
-                    Kind::Knob => KNOB_X,
-                    Kind::Lever => LEVER_X,
-                };
                 let own = Some(Action::Input(c.input));
-                assert_eq!(view.hit(x, CONTROL_Y), own, "{t}: {} is covered", c.name);
+                // A slot is pressed anywhere on its plate.
+                let reach = if c.kind == Kind::Slot { 28.0 } else { 0.0 };
+                for dx in [-reach, 0.0, reach] {
+                    let hit = view.hit(c.x + dx, CONTROL_Y);
+                    assert_eq!(hit, own, "{t}: {} is covered", c.name);
+                }
                 let key = initial(c.name);
                 assert!(
                     key != 'R' && !key.is_ascii_digit(),
@@ -1245,6 +1564,21 @@ mod tests {
     }
 
     #[test]
+    fn the_line_of_keys_stays_on_the_stage() {
+        for view in views() {
+            let mut keys: Vec<String> = view
+                .controls
+                .iter()
+                .map(|c| format!("{}: {}", initial(c.name), c.name))
+                .collect();
+            keys.push("R: RESET".to_string());
+            let line = key_line(&keys);
+            assert!(Gfx::text_width(&line, 2.0) <= KEYS_ROOM, "{line}");
+            assert!(keys.iter().all(|k| line.contains(k.as_str())));
+        }
+    }
+
+    #[test]
     fn keys_follow_the_machine() {
         let [first, second, ..] = &views()[..] else {
             panic!("two machines")
@@ -1256,7 +1590,7 @@ mod tests {
         assert_eq!(second.key("r"), Some(Action::Reset));
         assert_eq!(second.key("1"), Some(Action::Level(0)));
         assert_eq!(second.key("3"), Some(Action::Level(2)));
-        assert_eq!(second.key("4"), None);
+        assert_eq!(second.key("9"), None);
         assert_eq!(second.key("Shift"), None);
     }
 
@@ -1301,7 +1635,8 @@ mod tests {
         }
         view.update(1.0 / 60.0, &audio, &session);
         assert_eq!(view.verdicts[0], Verdict::Falsified { cost: 1 });
-        let out = |h: HopperId| view.in_tray.iter().filter(|t| t.0 == h).count();
+        let from = |t: &&Tok, h| matches!(t, Tok::Ball(hopper, _) if *hopper == h);
+        let out = |h: HopperId| view.in_tray.iter().filter(|t| from(t, h)).count();
         assert_eq!((out(GUMBALLS), out(JAWBREAKERS), out(TILL)), (1, 9, 9));
         // The wheels are shown where the kernel left them.
         for (dial, wheel) in view.dials.iter().zip(&session.machine().wheels) {
@@ -1310,8 +1645,137 @@ mod tests {
         }
     }
 
+    /// Play `tape` on No. 13 to the end and hand back the view and session.
+    fn vendor_13(tape: &str) -> (View, Session) {
+        use wm_kernel::gumball13;
+        let mut session = Session::new(gumball13::level());
+        let mut view = View::new(session.level(), 3, 4);
+        let audio = Audio::default();
+        for c in tape.chars() {
+            let Some(Action::Input(input)) = view.key(&c.to_string()) else {
+                panic!("an input key")
+            };
+            view.enqueue(session.press(input));
+            for _ in 0..600 {
+                view.update(1.0 / 60.0, &audio, &session);
+            }
+            assert!(view.queue.is_empty() && view.falling.is_empty() && view.keeping.is_empty());
+        }
+        (view, session)
+    }
+
+    #[test]
+    fn a_machine_with_a_chute_has_a_slot_for_each_kind_of_token() {
+        use wm_kernel::gumball13::{COIN, KNOB, LEVER, SLUG};
+        let (view, _) = vendor_13("");
+        let at = |input| view.controls.iter().find(|c| c.input == input).unwrap();
+        assert!(at(COIN).kind == Kind::Slot && at(SLUG).kind == Kind::Slot);
+        assert_eq!((at(COIN).chip, at(SLUG).chip), (0, 1));
+        assert!(at(COIN).x < at(SLUG).x);
+        // The slots keep clear of each other and of the chute the gumballs
+        // come down.
+        assert!(at(SLUG).x - at(COIN).x >= 2.0 * 32.0);
+        assert!(at(SLUG).x + 28.0 <= CHUTE.0 - 28.0);
+        assert!(at(KNOB).kind == Kind::Knob && at(LEVER).kind == Kind::Lever);
+        assert_eq!(view.key("s"), Some(Action::Input(SLUG)));
+    }
+
+    #[test]
+    fn the_tube_and_its_box_stay_on_the_body_and_off_the_dials() {
+        let (view, _) = vendor_13("");
+        let tube = view.tube.as_ref().expect("a chute");
+        let name = Gfx::text_width(tube.name, 1.5) / 2.0;
+        assert!(TUBE.0 - name.max(17.0) >= MACHINE_X - 200.0);
+        assert!(TUBE.1 - 24.0 >= 298.0);
+        // The foot, its way out and the box all end above the slots.
+        let slots = CONTROL_Y - 28.0;
+        assert!(tube.bottom() + 14.0 <= slots && TILL_BOX.1 + TILL_BOX.3 <= slots);
+        assert!(TUBE.0 + 17.0 <= TILL_BOX.0);
+        assert!(TILL_BOX.0 + TILL_BOX.2 <= BESIDE_CHUTE.0);
+        let name = Gfx::text_width(view.hoppers[1], 1.5);
+        assert!(name <= TILL_BOX.2 - 8.0);
+    }
+
+    #[test]
+    fn what_is_shown_in_the_tube_is_what_the_kernel_holds() {
+        use wm_kernel::gumball13::ESCROW;
+        for tape in ["", "CSC", "CSCL", "SCSK", "SSSSSSC", "SCSKCSCSCKCS"] {
+            let (view, session) = vendor_13(tape);
+            let shown: Vec<usize> = view
+                .tube
+                .as_ref()
+                .unwrap()
+                .holds
+                .iter()
+                .map(|t| t.0)
+                .collect();
+            let held: Vec<usize> = session
+                .machine()
+                .chute(ESCROW)
+                .holds
+                .iter()
+                .map(|k| k.0)
+                .collect();
+            assert_eq!(shown, held, "{tape}");
+            // Every token has come to rest.
+            assert!(view.tube.as_ref().unwrap().holds.iter().all(|t| t.1 < 0.5));
+            for (h, hopper) in session.machine().hoppers.iter().enumerate() {
+                assert_eq!(view.in_globe[h], hopper.count, "{tape}: {}", hopper.name);
+            }
+            for (dial, wheel) in view.dials.iter().zip(&session.machine().wheels) {
+                let shown = dial.goal.rem_euclid(wheel.size as f32);
+                assert_eq!(shown, wheel.pos as f32, "{tape}: {}", dial.name);
+            }
+        }
+    }
+
+    #[test]
+    fn what_comes_back_lands_in_the_tray_in_order() {
+        use wm_kernel::gumball13::GUMBALLS;
+        // A coin back, a gumball, two coins back, a gumball; then the lever
+        // has the till pay out a slug as a coin.
+        let (view, session) = vendor_13("SCSKCSCSCK");
+        let ball = Tok::Ball(GUMBALLS, 0);
+        let kinds: Vec<Tok> = view
+            .in_tray
+            .iter()
+            .map(|&t| {
+                if let Tok::Ball(h, _) = t {
+                    Tok::Ball(h, 0)
+                } else {
+                    t
+                }
+            })
+            .collect();
+        let (coin, _slug) = (Tok::Chip(0), Tok::Chip(1));
+        assert_eq!(kinds, [coin, coin, ball, coin, coin, ball]);
+        assert_eq!(view.verdicts, session.verdicts());
+        assert!(matches!(view.verdicts[5], Verdict::Falsified { cost: 0 }));
+
+        let (view, _) = vendor_13("SCKL");
+        assert_eq!(view.in_tray, [coin, coin]);
+        assert_eq!(view.in_globe[1], 0);
+    }
+
+    #[test]
+    fn a_tray_that_could_overflow_is_cleared_a_row_at_a_time() {
+        // Sixty slugs handed straight back.
+        let (view, _) = vendor_13(&"SL".repeat(60));
+        assert!(view.in_tray.len() <= view.tray_room as usize);
+        assert!(view.in_tray.len() >= TRAY_ROW as usize);
+    }
+
     #[test]
     fn an_order_keeps_its_row_and_its_program_has_room() {
+        let level = wm_kernel::gumball13::level();
+        let view = View::new(&level, 3, 4);
+        assert_eq!(view.rows.len(), level.orders.len());
+        for (row, order) in view.rows.iter().zip(&level.orders) {
+            let room = PAPER_X + PAPER_INNER - row.end;
+            let program = Gfx::text_width("  SCSKCSCSCK", row.scale);
+            assert!(room >= program, "{}", order.text);
+        }
+
         let level = wm_kernel::gumball12::level();
         let view = View::new(&level, 2, 3);
         assert_eq!(view.rows.len(), level.orders.len());

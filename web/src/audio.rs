@@ -6,6 +6,10 @@ use wm_kernel::Dir;
 #[derive(Clone, Copy)]
 pub enum Sound {
     Coin,
+    /// Something that is not a coin going into the slot.
+    Slug,
+    /// A token falling into a box inside the machine.
+    Keep,
     Tick(Dir),
     /// A wheel went past its end. Deliberately the one sound that is off-key.
     Wrap,
@@ -62,6 +66,11 @@ impl Audio {
             Sound::Coin => vec![
                 tone(Sine, 2637.0, 2637.0, 0.0, 0.18, 0.14),
                 tone(Sine, 3951.0, 3951.0, 0.03, 0.24, 0.09),
+            ],
+            Sound::Slug => vec![tone(Triangle, 880.0, 620.0, 0.0, 0.12, 0.14)],
+            Sound::Keep => vec![
+                tone(Sine, 1760.0, 1320.0, 0.0, 0.08, 0.08),
+                tone(Sine, 140.0, 90.0, 0.06, 0.1, 0.2),
             ],
             Sound::Tick(Dir::Forward) => vec![tone(Square, 1500.0, 700.0, 0.0, 0.035, 0.07)],
             Sound::Tick(Dir::Back) => vec![tone(Square, 950.0, 420.0, 0.0, 0.04, 0.07)],
