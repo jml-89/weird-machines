@@ -7,6 +7,9 @@
 //! of steps at one input, or one tape that leaves the reading wherever it
 //! began. A session is one sitting at it.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::machine::{Dest, Dir, Event, HopperId, InputId, Machine, WheelId};
 
 /// What has been done to a machine since it was fresh, as far as any goal

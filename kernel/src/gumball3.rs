@@ -18,6 +18,8 @@
 //! from wherever it began, and whatever follows begins from there. The
 //! player still works every step; the machine has taken over the deciding.
 
+use alloc::vec;
+
 use crate::gumball2::{audit, machine, GUMBALLS, PARTS, TAKINGS, TILL};
 use crate::level::{Goal, Level, Order, Start};
 use crate::machine::Machine;

@@ -20,6 +20,9 @@
 //! player still says what is to be done; the machine has taken over doing it
 //! again.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::gumball2::{audit, machine, GUMBALLS, PARTS, TAKINGS, TILL};
 use crate::gumball3::SAFEGUARD;
 use crate::level::{Goal, Level, Order, Start};

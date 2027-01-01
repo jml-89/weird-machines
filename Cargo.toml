@@ -1,11 +1,17 @@
 [workspace]
 resolver = "2"
-members = ["kernel", "web"]
+members = ["kernel", "kernel/engine", "web"]
 
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
 publish = false
+
+# For the kernel's crates, which are pure: no IO. They are `no_std`, so there is
+# no file, socket, clock or process to reach for, and with no `unsafe` there
+# is no way to declare one. `cargo pure` and CI hold them to it.
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 [profile.release]
 opt-level = "s"

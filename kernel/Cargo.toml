@@ -3,3 +3,9 @@ name = "wm-kernel"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+
+[dependencies]
+wm-engine = { path = "engine" }
+
+[lints]
+workspace = true

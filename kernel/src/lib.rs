@@ -1,28 +1,24 @@
-//! The weird-machines kernel: the clockwork engine and the machine built on
-//! it, and nothing about how either is shown or heard.
+//! The weird-machines kernel: the machines built on the clockwork engine
+//! (`wm-engine`, here as [`machine`]), what is asked of each, and a sitting
+//! at one. Nothing about how any of it is shown or heard.
 //!
-//! A machine is made of wheels, hoppers, chutes and linkages. These five
-//! things are true of the engine as it stands. They were arrived at with the
-//! machines there are, and the next may well need more:
-//!
-//! 1. **Wheels wrap.** A wheel has a fixed number of positions; going past
-//!    either end comes back round.
-//! 2. **Notches are local.** A pawl senses one position of one wheel. It cannot
-//!    compare, and it cannot sense a range.
-//! 3. **Linkages are conditional nudges.** When something happens, and no pawl
-//!    objects, wheels are nudged. Nudges cascade.
-//! 4. **Chutes are blind.** A chute keeps its tokens in the order they came
-//!    and lets the first one go without knowing what it is. A linkage can
-//!    feel what it was only once it has left.
-//! 5. **Hoppers are blinder.** Nothing can feel what a hopper holds, or that
-//!    a token has left it. A linkage can feel only that one was asked for a
-//!    token and had none.
+//! The crate is pure: `no_std`, no `unsafe`, and no dependency but the
+//! engine, which is the same. Its tests are built with `std`; nothing else is.
+
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
+use alloc::vec;
+use alloc::vec::Vec;
 
 pub mod gumball2;
 pub mod gumball3;
 pub mod gumball4;
 pub mod level;
-pub mod machine;
+
+/// The engine, under the name it has always had here.
+pub use wm_engine as machine;
 
 pub use level::{Goal, Level, Order, Session, Start, Tally, Verdict};
 pub use machine::{
