@@ -167,6 +167,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wm-computer"
+version = "0.1.0"
+
+[[package]]
 name = "wm-kernel"
 version = "0.1.0"
 
