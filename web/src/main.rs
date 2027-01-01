@@ -30,6 +30,8 @@ struct App {
     /// Which of them is on the stage. None is: the menu is.
     at: Option<usize>,
     last_frame: Option<f64>,
+    /// How long the menu has been on the stage, in seconds.
+    menu_for: f32,
 }
 
 impl App {
@@ -37,6 +39,12 @@ impl App {
     fn open(&mut self, index: usize) {
         self.scenarios[index].restart();
         self.at = Some(index);
+    }
+
+    /// Back to the menu, which opens afresh.
+    fn leave(&mut self) {
+        self.at = None;
+        self.menu_for = 0.0;
     }
 
     fn click(&mut self, x: f32, y: f32) {
@@ -52,7 +60,7 @@ impl App {
                     self.open(index);
                 }
             }
-            Some(_) if menu::back_hit(x, y) => self.at = None,
+            Some(_) if menu::back_hit(x, y) => self.leave(),
             Some(index) => self.scenarios[index].click(x, y),
         }
     }
@@ -65,7 +73,7 @@ impl App {
                     self.open(index);
                 }
             }
-            Some(_) if menu::leaves(key) => self.at = None,
+            Some(_) if menu::leaves(key) => self.leave(),
             Some(index) => self.scenarios[index].key(key),
         }
     }
@@ -91,7 +99,8 @@ impl App {
             None => {
                 let cards: Vec<_> = self.scenarios.iter().map(Scenario::card).collect();
                 self.gfx.begin(w, h, menu::GROUND);
-                menu::draw(&mut self.gfx, &cards);
+                self.menu_for += dt;
+                menu::draw(&mut self.gfx, &cards, self.menu_for);
             }
             Some(index) => {
                 let scenario = &mut self.scenarios[index];
@@ -121,6 +130,7 @@ fn run() -> Result<(), JsValue> {
         scenarios: Scenario::all(),
         at: None,
         last_frame: None,
+        menu_for: 0.0,
     }));
 
     let on_click = {
