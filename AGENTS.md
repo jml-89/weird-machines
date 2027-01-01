@@ -53,8 +53,10 @@ a computer is in the machine and how much is still in the player's hand:
 
 Three and on are not built. Build the next rung as the last machine with one
 honest part more; do not add mechanism that no rung needs. A level that works
-only because a part falls short of its own line in the manual is off the
-ladder: No. 1 is one, and is kept as the record of that experiment.
+only because a part falls short of its own line in the manual is a broken
+machine, not a weird one, and has no place in the game: Vendors No. 1 and
+No. 13 were such and were taken out. Nor does a level ask the player to get
+money or goods out of a machine. What is asked is computation.
 
 A level (`level.rs`) is a machine, its manual, the kind of token that is its
 money, and its orders, each with a `Goal` the kernel can judge. The manual is
@@ -62,32 +64,26 @@ a table of parts: a name and a short, firm statement of what the part is for.
 It states what the machine is meant to uphold, never how it goes about it;
 the mechanism is for the player to find out from the cutaway. Do not put a
 wheel's workings in it. The first orders are its guarantee, which is false:
-things it says cannot be done. The rest are things to make it do, which the
-manual says nothing about: a `Hold` is a reading to leave a wheel at, a
-`Program` the same by one tape from every one of the level's `starts`, and a
-`Pull` what one working of an input is to pay out. Those reckon by what
-the player is out of pocket: money put in at a slot less money that has come
-back, out of a chute or out of the level's `till`. The ladder's own goals
-reckon no money and are asked of a wheel that is the machine's bookkeeping: a
-`Read` is a reading to leave it at, a `Round` is to send it on from its last
-figure, and an `Always` is a `Read` by one tape from every start. Their
-promises are an `Audit` (a wheel reads what a hopper has gained) and an
-`Earned` (a till keeps no more than the price of what was sold). A session works the tape on
-the machine from every start at once; the player looks at one of them, and
-every order but a `Program` or an `Always` is judged on the first, the
-machine as built.
+things it says cannot be done: an `Audit` (a wheel reads what a hopper has
+gained) and an `Earned` (a till keeps no more than the price of what was
+sold). The rest are things to make it do, which the manual says nothing about.
+They reckon no money and are asked of a wheel that is the machine's
+bookkeeping: a `Read` is a reading to leave it at, a `Round` is to send it on
+from its last figure, and an `Always` is a `Read` by one tape from every one
+of the level's `starts`. A session works the tape on the machine from every
+start at once; the player looks at one of them, and every order but an
+`Always` is judged on the first, the machine as built. It also keeps what the
+player is out of pocket, money put in at a slot less money that has come back
+out of a chute, which the view shows and no goal reckons.
 
 Each level has a module of its own and a place in `wm_kernel::levels()`.
-There are four. Gumball Vendor No. 2 (`gumball2.rs`) is the register: a coin
+There are two. Gumball Vendor No. 2 (`gumball2.rs`) is the register: a coin
 waits in an escrow, the knob drops it in the till, a wheel for the owner counts
 what lands there, and an empty globe has the till pass the coin back up. Sold
 out, the knob is one more on the wheel with the same coin. No. 3
 (`gumball3.rs`) is that machine, built by the same function, with a smaller
 wheel and a safeguard: the till passes nothing up while the wheel reads 0. The
-turn that brings the wheel round keeps the coin, and that is the branch. No. 1
-(`gumball1.rs`) sets a credit dial through a knob stopped at 0 and not at 1.
-No. 13 (`gumball13.rs`) is older and much more intricate: a stored program
-built too early, its orders payouts. Give a new
+turn that brings the wheel round keeps the coin, and that is the branch. Give a new
 level a test that pins a shortest program for every order with
 `level::shortest`, one that shows its guarantee holds when it is used as
 intended, and one that mends it and shows no order can then be done. On
@@ -120,7 +116,10 @@ picks how its control is drawn, and its name's first letter is its key. The view
 one hopper fed by it, three dials and that one feeler; its tests fail a machine
 that needs more.
 It draws the machine it is handed, which for a level with several starts is
-the one the session says is being looked at.
+the one the session says is being looked at. No level yet has a second slot, a
+feeder, a flap or more than one dial: the view's tests of those are run on
+`web/src/fixture.rs`, a machine that is in no level and is compiled only for
+tests. Take a part from there when a rung needs it; do not make a level of it.
 
 The web crate opens on a menu (`menu.rs`) with a card for every level and every
 program; `scenario.rs` is the one place that knows there are two kinds. M or

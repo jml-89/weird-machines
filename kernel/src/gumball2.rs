@@ -186,7 +186,6 @@ pub fn level() -> Level {
             },
         ],
         money: A_COIN,
-        till: None,
         machine: machine(PLACES, false, 0),
         starts: Vec::new(),
     }

@@ -1468,26 +1468,7 @@ fn sheet_hit(x: f32, y: f32) -> Option<Action> {
 /// thing the machine is to be made to do, a kind at a time.
 fn sheet(level: &Level) -> Sheet<'_> {
     let claims = level.orders.iter().filter(|o| o.goal.is_claim()).count();
-    let money = level.machine.kinds[level.money.0];
     let brief = |goal: &Goal| match *goal {
-        Goal::Pull { input, .. } => {
-            let input = level.machine.inputs[input.0];
-            format!(
-                "ORDERS. ONE WORKING OF THE {input} TO PAY EACH, AND NOT A {money} OUT OF POCKET:"
-            )
-        }
-        Goal::Hold { wheel, .. } => {
-            let wheel = level.machine.wheels[wheel.0].name;
-            format!(
-                "SET THE {wheel}. LEAVE IT READING EACH OF THESE, AND NOT A {money} OUT OF POCKET:"
-            )
-        }
-        Goal::Program { wheel, .. } => {
-            let wheel = level.machine.wheels[wheel.0].name;
-            format!(
-                "PROGRAM IT. ONE TAPE, WORKED FROM EVERY START BELOW AT ONCE, TO LEAVE THE {wheel} SO FROM ALL OF THEM, NOT A {money} OUT OF POCKET FROM ANY. PICK A START, OR PRESS {WATCH_KEY}, TO WATCH IT FROM THERE:"
-            )
-        }
         Goal::Read { wheel, .. } => {
             let wheel = level.machine.wheels[wheel.0].name;
             format!("SET THE {wheel}, WHICH NO CONTROL IS MEANT TO. LEAVE IT READING:")
@@ -1577,8 +1558,7 @@ fn initial(name: &str) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wm_kernel::gumball1 as first;
-    use wm_kernel::gumball13 as vendor;
+    use crate::fixture as vendor;
     use wm_kernel::gumball2 as second;
     use wm_kernel::gumball3 as third;
     use wm_kernel::levels;
@@ -1587,7 +1567,7 @@ mod tests {
         levels().iter().map(View::new).collect()
     }
 
-    /// Play `tape` on No. 13 to the end and hand back the view and session.
+    /// Play `tape` on the fixture to the end and hand back the view and session.
     fn played(tape: &str) -> (View, Session) {
         played_on(vendor::level(), 0, tape)
     }
@@ -1887,62 +1867,9 @@ mod tests {
         assert_eq!(view.key("Shift"), None);
         // It has one start, so there is no next one to move on to.
         assert_eq!(view.key("f"), None);
-        let view = View::new(&first::level());
+        let view = View::new(&third::level());
         assert_eq!(view.key("f"), Some(Action::WatchNext));
-        assert_eq!(view.key("k"), Some(Action::Input(first::KNOB)));
-    }
-
-    /// No. 1 is the least the cabinet can show: a slot over a tube that
-    /// holds nothing for long, the box under it, and one dial.
-    #[test]
-    fn the_first_vendor_is_a_slot_a_box_and_a_dial() {
-        let view = View::new(&first::level());
-        assert!(view.dials.iter().all(|d| d.role == Role::Dial));
-        assert_eq!((view.dials.len(), view.fed), (1, vec![false, true]));
-        let kinds: Vec<Kind> = view.controls.iter().map(|c| c.kind).collect();
-        assert!(kinds == [Kind::Slot, Kind::Knob, Kind::Lever]);
-        assert!(!view.lifts && view.feelers.is_empty());
-        // The dial has a pawl where the slot is stopped and one where the
-        // knob and the lever are, and none at 1.
-        let mut pawls: Vec<u8> = view.pawls.iter().map(|p| p.notch.at).collect();
-        pawls.sort_unstable();
-        assert_eq!(pawls, [0, first::FULL]);
-    }
-
-    /// From whichever start it is looked at, what is shown once the tape has
-    /// been played is what the kernel holds there.
-    #[test]
-    fn the_first_vendor_is_shown_as_the_kernel_holds_it_from_every_start() {
-        for start in 0..first::level().begins() {
-            for tape in ["", "CK", "CKLL", "CCCCCCKKK", "LLLLLCKL", "KKLKKCKL"] {
-                let (view, session) = played_on(first::level(), start, tape);
-                let at = format!("{tape} from {start}");
-                assert!(view.tube.as_ref().unwrap().holds.is_empty(), "{at}");
-                for (h, hopper) in session.machine().hoppers.iter().enumerate() {
-                    assert_eq!(view.in_globe[h], hopper.count, "{at}: {}", hopper.name);
-                }
-                let credit = session.machine().wheel(first::CREDIT);
-                let shown = view.dials[0].goal.rem_euclid(credit.size as f32);
-                assert_eq!(shown, credit.pos as f32, "{at}");
-                assert_eq!(view.verdicts, session.verdicts(), "{at}");
-                let cases: Vec<_> = (0..view.cases.len()).map(|i| session.cases(i)).collect();
-                assert_eq!(view.cases, cases, "{at}");
-                // Every coin the lever handed back is in the tray. A coin is
-                // turned away at the slot only in the long tape, or when
-                // the dial began full.
-                let back = view.in_tray.iter().filter(|&&t| t == Tok::Chip(0)).count();
-                let paid = tape.chars().filter(|&c| c == 'C').count();
-                if paid <= 1 && start < usize::from(first::FULL) {
-                    let pocket = paid as i64 - back as i64;
-                    assert_eq!(pocket, session.out_of_pocket(), "{at}");
-                }
-            }
-        }
-        // The last order is ticked from wherever it is watched.
-        let (view, session) = played_on(first::level(), 3, "LLLLLCKL");
-        assert_eq!(view.verdicts[4], Verdict::Falsified);
-        assert_eq!(view.cases[4], [true; 6]);
-        assert_eq!(session.watched(), 3);
+        assert_eq!(view.key("k"), Some(Action::Input(third::KNOB)));
     }
 
     /// No. 2 and No. 3 are the same cabinet: a slot over an escrow that
@@ -1965,7 +1892,7 @@ mod tests {
             let safeguard = level.title.ends_with("3");
             assert_eq!(pawls, if safeguard { vec![0] } else { vec![] });
         }
-        assert!(!View::new(&first::level()).feels_empty);
+        assert!(!View::new(&vendor::level()).feels_empty);
     }
 
     /// From whichever start it is looked at, what is shown once the tape has
@@ -2029,26 +1956,19 @@ mod tests {
     /// tape is worked from them all.
     #[test]
     fn orders_of_a_kind_stand_together_on_the_sheet() {
-        let level = first::level();
-        let sheet = sheet(&level);
-        assert_eq!(sheet.claims.len(), 2);
-        let rows: Vec<usize> = sheet.tasks.iter().map(|t| t.rows.len()).collect();
-        assert_eq!(rows, [2, 1]);
-        assert!(sheet.tasks[0].cases.is_empty());
-        assert_eq!(sheet.tasks[1].cases, ["0", "1", "2", "3", "4", "5"]);
-        assert!(sheet.tasks[0].brief.contains("CREDIT") && sheet.tasks[1].brief.contains(" F,"));
-        let level = vendor::level();
-        let sheet = super::sheet(&level);
-        assert_eq!((sheet.claims.len(), sheet.tasks.len()), (3, 1));
-        assert_eq!(sheet.tasks[0].rows.len(), 6);
-        // The counting vendors reckon no money, and say nothing of any.
         let level = second::level();
-        let sheet = super::sheet(&level);
-        assert_eq!((sheet.claims.len(), sheet.tasks.len()), (1, 2));
+        let sheet = sheet(&level);
+        assert_eq!(sheet.claims.len(), 1);
+        let rows: Vec<usize> = sheet.tasks.iter().map(|t| t.rows.len()).collect();
+        assert_eq!(rows, [1, 1]);
+        assert!(sheet.tasks.iter().all(|t| t.cases.is_empty()));
+        assert!(sheet.tasks[0].brief.contains("TAKINGS"));
         let level = third::level();
         let sheet = super::sheet(&level);
         assert_eq!((sheet.claims.len(), sheet.tasks.len()), (2, 1));
-        assert_eq!(sheet.tasks[0].cases.len(), 6);
+        assert_eq!(sheet.tasks[0].cases, ["0", "1", "2", "3", "4", "5"]);
+        assert!(sheet.tasks[0].brief.contains(" F,"));
+        // They reckon no money, and say nothing of any.
         assert!(!sheet.tasks[0].brief.contains("POCKET"));
     }
 
@@ -2111,7 +2031,6 @@ mod tests {
         let (coin, slug, ball) = (Tok::Chip(0), Tok::Chip(1), Tok::Ball(vendor::GUMBALLS, 0));
         assert_eq!(kinds, [slug, coin, coin, slug, ball]);
         assert_eq!(view.verdicts, session.verdicts());
-        assert_eq!(view.verdicts[6], Verdict::Falsified);
     }
 
     /// A coin the till passes up is in the escrow at once, as far as the
@@ -2149,13 +2068,13 @@ mod tests {
         assert!(events > 120, "{events}");
         let mut frames = 0;
         while !view.settled() {
-            assert_eq!(view.verdicts[8], Verdict::Open);
+            assert_eq!(view.verdicts[0], Verdict::Open);
             view.update(1.0 / 60.0, &audio, &session);
             frames += 1;
             assert!(frames < 12 * 60, "still playing after twelve seconds");
         }
         view.update(1.0 / 60.0, &audio, &session);
-        assert_eq!(view.verdicts[8], Verdict::Falsified);
+        assert_eq!(view.verdicts[0], Verdict::Falsified);
         let coins = view.in_tray.iter().filter(|&&t| t == Tok::Chip(0)).count();
         assert_eq!((coins, view.in_globe[vendor::TILL.0]), (8, 0));
     }

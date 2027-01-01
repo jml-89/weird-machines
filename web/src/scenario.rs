@@ -241,10 +241,10 @@ mod tests {
     /// the start when the machine is reset.
     #[test]
     fn another_start_is_picked_and_the_tape_is_played_again_from_it() {
-        let mut s = Scenario::all().swap_remove(0);
+        let mut s = Scenario::all().swap_remove(1);
         let watched = |s: &Scenario| match s {
             Scenario::Clockwork { session, .. } => session.watched(),
-            Scenario::Computer { .. } => panic!("the first is clockwork"),
+            Scenario::Computer { .. } => panic!("the second is clockwork"),
         };
         for key in ["c", "k", "f", "f"] {
             s.key(key);
@@ -255,11 +255,12 @@ mod tests {
             s.update(1.0 / 60.0, &audio);
         }
         let Scenario::Clockwork { session, view } = &s else {
-            panic!("the first is clockwork")
+            panic!("the second is clockwork")
         };
-        // From 2, a coin and a turn of the knob leave 1 and a gumball sold.
-        let credit = session.machine().wheels[0].pos;
-        assert_eq!((credit, session.out_of_pocket()), (1, 1));
+        // From 2, sold out, a coin and a turn of the knob leave 3, and the
+        // coin back in the escrow.
+        let takings = session.machine().wheels[0].pos;
+        assert_eq!((takings, session.out_of_pocket()), (3, 1));
         assert!(!view.turned());
         s.key("t");
         // Find the box for the last start by trying the back of the sheet.
@@ -267,7 +268,7 @@ mod tests {
         let mut picked = None;
         for y in (py as usize..(py + ph) as usize).step_by(4) {
             for x in (px as usize..(px + pw) as usize).step_by(4) {
-                let mut probe = Scenario::all().swap_remove(0);
+                let mut probe = Scenario::all().swap_remove(1);
                 probe.key("t");
                 probe.click(x as f32, y as f32);
                 if watched(&probe) == 5 {
@@ -287,13 +288,7 @@ mod tests {
     /// What was proved at a machine is still on its card after a restart.
     #[test]
     fn a_restart_clears_the_tape_and_keeps_what_was_proved() {
-        for (i, keys) in [
-            (0, "CK"),
-            (1, "CKCK"),
-            (2, "CKCK"),
-            (3, "SCK"),
-            (4, "11100G"),
-        ] {
+        for (i, keys) in [(0, "CKCK"), (1, "CKCK"), (2, "11100G")] {
             let mut s = Scenario::all().swap_remove(i);
             for key in keys.chars() {
                 s.key(&key.to_string());

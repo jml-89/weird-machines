@@ -18,14 +18,12 @@
 //!    a token has left it. A linkage can feel only that one was asked for a
 //!    token and had none.
 
-pub mod gumball1;
-pub mod gumball13;
 pub mod gumball2;
 pub mod gumball3;
 pub mod level;
 pub mod machine;
 
-pub use level::{runs, Goal, Item, Level, Order, Run, Session, Start, Tally, Verdict};
+pub use level::{Goal, Level, Order, Session, Start, Tally, Verdict};
 pub use machine::{
     Chute, ChuteId, Dest, Dir, Effect, Event, Hopper, HopperId, InputId, Kind, Linkage, Machine,
     Notch, Trigger, Wheel, WheelId,
@@ -33,12 +31,7 @@ pub use machine::{
 
 /// Every machine in the game, in the order the player meets them.
 pub fn levels() -> Vec<Level> {
-    vec![
-        gumball1::level(),
-        gumball2::level(),
-        gumball3::level(),
-        gumball13::level(),
-    ]
+    vec![gumball2::level(), gumball3::level()]
 }
 
 /// What must be true of every machine, whichever it is. A new level that
@@ -69,9 +62,6 @@ mod tests {
             }
             assert!(!level.orders.is_empty(), "{t}: nothing to do");
             kind(level.money);
-            if let Some(till) = level.till {
-                hopper(till);
-            }
             // The guarantee comes first, and every start is the machine as
             // built with its wheels, hoppers and chutes left otherwise.
             let claims = level.orders.iter().take_while(|o| o.goal.is_claim());
@@ -100,8 +90,6 @@ mod tests {
             for order in &level.orders {
                 let o = order.text;
                 match &order.goal {
-                    Goal::Price { hopper: h, .. } | Goal::Only { hopper: h } => hopper(*h),
-                    Goal::Profit => {}
                     Goal::Audit {
                         wheel: w,
                         hopper: h,
@@ -116,21 +104,8 @@ mod tests {
                     Goal::Round { wheel: w } => {
                         wheel(*w);
                     }
-                    Goal::Hold { wheel: w, at }
-                    | Goal::Program { wheel: w, at }
-                    | Goal::Read { wheel: w, at }
-                    | Goal::Always { wheel: w, at } => {
+                    Goal::Read { wheel: w, at } | Goal::Always { wheel: w, at } => {
                         assert!(*at < wheel(*w).size, "{t}: {o}");
-                    }
-                    Goal::Pull { input, runs } => {
-                        assert!(input.0 < m.inputs.len(), "{t}: {o}");
-                        assert!(runs.iter().all(|r| r.count > 0), "{t}: {o}");
-                        for run in runs {
-                            match run.item {
-                                Item::Hopper(h) => hopper(h),
-                                Item::Token(k) => kind(k),
-                            }
-                        }
                     }
                 }
             }

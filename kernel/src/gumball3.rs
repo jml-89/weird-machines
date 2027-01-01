@@ -59,7 +59,6 @@ pub fn level() -> Level {
             },
         ],
         money: A_COIN,
-        till: None,
         machine: machine(PLACES, true, 0),
         // As an earlier customer might have left it: the one gumball sold,
         // and TAKINGS wherever they stopped turning.

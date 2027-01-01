@@ -3,6 +3,8 @@
 
 mod audio;
 mod console;
+#[cfg(test)]
+mod fixture;
 mod font;
 mod gfx;
 mod menu;
