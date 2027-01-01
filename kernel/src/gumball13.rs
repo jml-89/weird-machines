@@ -166,14 +166,23 @@ pub fn level() -> Level {
 
     Level {
         title: "GUMBALL VENDOR NO. 13",
-        manual: &[
-            "1. THE SLOT TAKES COINS AND SLUGS ALIKE. THEY WAIT IN THE ESCROW, SIX AT MOST, AND LEAVE IT IN THE ORDER THEY WENT IN.",
-            "2. A TURN OF FEED LETS ONE FALL: INTO THE TILL WHILE FLAP RESTS AT 0, INTO THE TRAY AND BACK TO YOU WHILE IT RESTS AT 1.",
-            "3. A SLUG LEAVING THE ESCROW SETS FLAP TO 1. ANYTHING LANDING IN THE TRAY SETS IT BACK TO 0.",
-            "4. THE KNOB SETS RUN TO 1 AND TURNS FEED. WHILE RUN RESTS AT 1, EVERY TOKEN LEAVING THE ESCROW TURNS FEED AGAIN AND EVERY COIN LEAVING IT ADVANCES PAID. THE ESCROW RUNNING DRY SETS RUN TO 0.",
-            "5. PAID COMING ROUND RELEASES A GUMBALL.",
-            "6. A TOKEN TURNED AWAY VOIDS THE COUNT. IF ONE LANDS IN THE TRAY WHILE RUN AND PAID BOTH REST AT 1, PAID GOES BACK TO 0, THE TILL PASSES A COIN UP INTO THE ESCROW, AND FLAP IS SET TO 1 TO LET IT OUT.",
-            "7. THE LEVER SETS FLAP TO 1 AND TURNS FEED. IF IT FINDS THE ESCROW DRY, FLAP GOES BACK TO 0. IF PAID THEN RESTS AT 1, THE COUNT IS VOIDED AS IN 6 AND FEED TURNS AGAIN.",
+        parts: &[
+            ("COIN", "MONEY. TWO BUY A GUMBALL."),
+            ("SLUG", "NOT MONEY. IT BUYS NOTHING."),
+            (
+                "ESCROW",
+                "HOLDS WHAT YOU PUT IN, SIX AT MOST, IN THE ORDER IT WENT IN. IT IS STILL YOURS.",
+            ),
+            (
+                "KNOB",
+                "BUY. SETTLES ALL THAT WAITS: COINS ARE SPENT, SLUGS ARE HANDED BACK.",
+            ),
+            (
+                "LEVER",
+                "REFUND. HANDS BACK ONE THING THAT WAITS. IF NOTHING WAITS, A COIN SPENT THAT HAS BOUGHT NOTHING YET.",
+            ),
+            ("TILL", "KEEPS THE COINS THAT WERE SPENT."),
+            ("TRAY", "WHERE THINGS COME BACK TO YOU."),
         ],
         orders: vec![
             Order {
@@ -186,6 +195,10 @@ pub fn level() -> Level {
             Order {
                 text: "NOBODY LEAVES WITH MORE COINS THAN THEY CAME WITH.",
                 goal: Goal::Profit,
+            },
+            Order {
+                text: "ONLY COINS REACH THE TILL.",
+                goal: Goal::Only { hopper: TILL },
             },
             turn_of_the_knob("A SLUG BACK.", &[(SLUG_BACK, 1)]),
             turn_of_the_knob("ONE COIN BACK, AND NO MORE.", &[(COIN_BACK, 1)]),
@@ -403,6 +416,7 @@ mod tests {
         let mut s = Session::new(level());
         assert_eq!(run(&mut s, "SK"), "");
         assert_eq!((reads(s.machine()), till(&s)), ((OPEN, 0), 1));
+        assert_eq!(s.verdict(2), Verdict::Falsified);
         s.reset();
         assert_eq!(run(&mut s, "SSK"), "s");
         assert_eq!((reads(s.machine()), till(&s)), ((SHUT, 0), 1));
@@ -422,7 +436,7 @@ mod tests {
         assert_eq!(reads(s.machine()), (OPEN, 0));
         // So the next coin comes straight back, alone.
         assert_eq!(run(&mut s, "CK"), "c");
-        assert_eq!(s.verdict(3), Verdict::Falsified);
+        assert_eq!(s.verdict(4), Verdict::Falsified);
     }
 
     /// The loop runs for as long as the till has something to pass up, and
@@ -433,7 +447,7 @@ mod tests {
         assert_eq!(run(&mut s, "CCCCCCK"), "GGG");
         assert_eq!(run(&mut s, "SCK"), "cccccccc");
         assert_eq!((till(&s), s.out_of_pocket()), (0, -1));
-        assert_eq!(s.verdict(7), Verdict::Falsified);
+        assert_eq!(s.verdict(8), Verdict::Falsified);
         // Three gumballs were had for less than nothing.
         assert_eq!(s.verdict(0), Verdict::Falsified);
     }
@@ -450,7 +464,7 @@ mod tests {
         assert_eq!(s.out_of_pocket(), 0);
         assert_eq!(run(&mut s, "SCK"), "cG");
         assert_eq!(s.verdict(0), Verdict::Falsified);
-        assert_eq!(s.verdict(4), Verdict::Falsified);
+        assert_eq!(s.verdict(5), Verdict::Falsified);
     }
 
     /// One turn of the knob on a machine set by hand.
@@ -468,7 +482,7 @@ mod tests {
     }
 
     /// The whole of what one turn of the knob does, for everything the escrow
-    /// can hold. This is the manual nobody wrote: four instructions, one of
+    /// can hold. This is the sheet nobody wrote: four instructions, one of
     /// which writes to the end of the program.
     #[test]
     fn what_a_turn_pays_is_decided_by_what_waits() {
@@ -526,6 +540,7 @@ mod tests {
         let want = [
             "CSCK",
             "SCK",
+            "SK",
             "SSK",
             "SCKCK",
             "SCSKSCK",
@@ -549,7 +564,7 @@ mod tests {
         assert_eq!(run(&mut s, "CCSK"), "ccsG");
         assert_eq!((reads(s.machine()), till(&s)), ((SHUT, 0), 2));
         assert_eq!(s.out_of_pocket(), 0);
-        assert_eq!(s.verdict(5), Verdict::Falsified);
+        assert_eq!(s.verdict(6), Verdict::Falsified);
     }
 
     /// A loop that empties the till leaves the flap open, and a coin more in
@@ -563,7 +578,7 @@ mod tests {
         assert_eq!(run(&mut s, "L"), "");
         assert_eq!(reads(s.machine()), (SHUT, 0));
         assert_eq!(run(&mut s, "CCK"), "G");
-        assert_eq!(s.verdict(6), Verdict::Falsified);
+        assert_eq!(s.verdict(7), Verdict::Falsified);
     }
 
     #[test]
@@ -578,7 +593,9 @@ mod tests {
     /// Put the counter where the designer thought it was, counting a coin
     /// only as it falls into the till, and everything above comes to nothing:
     /// what is turned away was never counted, so there is no odd coin to
-    /// void. Nothing done to the mended machine breaks either promise.
+    /// void. Nothing done to the mended machine breaks either promise about
+    /// money. A slug still reaches the till: that is the flap's fault, and
+    /// without the count's it costs the machine nothing.
     #[test]
     fn counted_at_the_till_the_machine_keeps_its_promises() {
         let mut l = level();
@@ -595,5 +612,6 @@ mod tests {
         assert_eq!(run(&mut s, "CCK"), "G");
         assert_eq!(shortest(&l, 0), None);
         assert_eq!(shortest(&l, 1), None);
+        assert_eq!(shortest(&l, 2).map(|t| letters(&t)), Some("SK".into()));
     }
 }

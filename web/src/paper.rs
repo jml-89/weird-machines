@@ -1,7 +1,7 @@
-//! The sheet that stands beside a machine: what it says it does, what that
-//! promises, and a row to tick for each thing to be done against it. It is
-//! the same sheet whatever the machine is made of; only its wording and its
-//! colours are the scenario's.
+//! The sheet that stands beside a machine. Its front says what the machine
+//! is for and what that promises; turned over, it has a row to tick for each
+//! thing to be done against it. It is the same sheet whatever the machine is
+//! made of; only its wording and its colours are the scenario's.
 
 use crate::font::ADVANCE;
 use crate::gfx::{alpha, rgb, Gfx, Rgba};
@@ -13,10 +13,14 @@ pub const PAPER_INNER: f32 = PAPER.2 - 2.0 * PAD;
 /// The text is set at the first of these sizes that fits: scale, columns,
 /// line height.
 const FACES: [(f32, usize, f32); 2] = [(2.0, 50, 20.0), (1.5, 66, 15.0)];
-/// The bottom row: reset on the left, the stamp beside it.
+/// The bottom row: reset on the left, then the button that turns the sheet
+/// over, then the stamp.
 pub const FOOT_Y: f32 = PAPER.1 + PAPER.3 - PAD - 34.0;
 pub const RESET: (f32, f32, f32, f32) = (PAPER_X, FOOT_Y, 132.0, 34.0);
-const STAMP: (f32, f32, f32, f32) = (PAPER_X + 148.0, FOOT_Y, PAPER_INNER - 148.0, 34.0);
+pub const TURN: (f32, f32, f32, f32) = (PAPER_X + 148.0, FOOT_Y, 176.0, 34.0);
+const STAMP: (f32, f32, f32, f32) = (PAPER_X + 340.0, FOOT_Y, PAPER_INNER - 340.0, 34.0);
+/// The key that turns the sheet over. No control of any machine may take it.
+pub const TURN_KEY: char = 'T';
 
 /// What a sheet says.
 pub struct Sheet<'a> {
@@ -25,12 +29,15 @@ pub struct Sheet<'a> {
     pub title: &'a str,
     /// What the machine says it does, a paragraph at a time.
     pub text: &'a [&'a str],
-    /// What that promises. Each has a row.
+    /// Its parts, and what each is for: a name and a sentence or two.
+    pub parts: &'a [(&'a str, &'a str)],
+    /// What that promises. They are numbered on the front, and each has a
+    /// row on the back.
     pub claims: Vec<&'a str>,
     /// What stands over the tasks.
     pub brief: String,
     /// Things one working of the machine is to be made to do. Each has a
-    /// row, after the claims'.
+    /// row on the back, after the claims'.
     pub tasks: Vec<&'a str>,
 }
 
@@ -70,45 +77,75 @@ pub struct Mark {
     pub proof: Option<String>,
 }
 
-pub struct Paper {
-    skin: Skin,
+/// One side of the sheet.
+struct Face {
     lines: Vec<Line>,
     rows: Vec<Row>,
     /// Where the text ends.
     end: f32,
 }
 
+pub struct Paper {
+    skin: Skin,
+    /// The front, which has no rows, and the back, which has them all.
+    sides: [Face; 2],
+    /// Whether the back is the side showing.
+    turned: bool,
+}
+
 impl Paper {
     pub fn new(sheet: &Sheet, skin: Skin) -> Paper {
-        let last = FACES.len() - 1;
-        for (i, &face) in FACES.iter().enumerate() {
-            let paper = set(sheet, skin, face);
-            if i == last || paper.fits() {
-                return paper;
+        // Each side is set at the first size that fits it.
+        let side = |set: fn(&Sheet, Skin, (f32, usize, f32)) -> Face| {
+            let mut faces = FACES.iter().map(|&face| set(sheet, skin, face));
+            let mut face = faces.next().expect("there is always a first face");
+            while !face.fits() {
+                match faces.next() {
+                    Some(smaller) => face = smaller,
+                    None => break,
+                }
             }
+            face
+        };
+        Paper {
+            skin,
+            sides: [side(front), side(back)],
+            turned: false,
         }
-        unreachable!("there is always a last face")
     }
 
-    /// Whether the text stops short of the bottom row.
-    fn fits(&self) -> bool {
-        self.end <= FOOT_Y - 10.0
-    }
-
-    /// Every line of the sheet's fixed text.
+    /// Every line of the sheet's fixed text, on both sides.
     #[cfg(test)]
     pub fn text(&self) -> impl Iterator<Item = &str> {
-        self.lines.iter().map(|l| l.text.as_str())
+        let lines = self.sides.iter().flat_map(|s| &s.lines);
+        lines.map(|l| l.text.as_str())
     }
 
     /// Whether this point of the stage is on the reset button.
     pub fn resets(x: f32, y: f32) -> bool {
-        let (rx, ry, rw, rh) = RESET;
-        x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
+        inside(x, y, RESET)
     }
 
-    /// Draw the sheet with a mark for each row.
+    /// Whether this point of the stage is on the button that turns the
+    /// sheet over.
+    pub fn turns(x: f32, y: f32) -> bool {
+        inside(x, y, TURN)
+    }
+
+    /// Whether the back is the side showing.
+    pub fn turned(&self) -> bool {
+        self.turned
+    }
+
+    /// Show the back, or the front.
+    pub fn show(&mut self, turned: bool) {
+        self.turned = turned;
+    }
+
+    /// Draw the side that is showing. There is a mark for each row, and the
+    /// rows are on the back.
     pub fn draw(&self, g: &mut Gfx, marks: &[Mark]) {
+        let side = &self.sides[usize::from(self.turned)];
         let (px, py, pw, ph) = PAPER;
         let (x, inner) = (PAPER_X, PAPER_INNER);
         let Skin {
@@ -120,13 +157,13 @@ impl Paper {
 
         g.rrect(px + 6.0, py + 8.0, pw, ph, 10.0, alpha(rgb(0x000000), 0.35));
         g.rrect(px, py, pw, ph, 10.0, ground);
-        for line in &self.lines {
+        for line in &side.lines {
             g.text(line.x, line.y, line.scale, line.colour, &line.text);
         }
 
         // Each row has a box to tick, and beside it the shortest program
         // found for it so far.
-        for (row, mark) in self.rows.iter().zip(marks) {
+        for (row, mark) in side.rows.iter().zip(marks) {
             let side = 4.0 * row.scale;
             let (bx, by) = (x, row.first_y + 1.5 * row.scale);
             g.rect(bx, by, side, side, ink);
@@ -152,6 +189,68 @@ impl Paper {
         let (rx, ry, rw, rh) = RESET;
         g.rrect(rx, ry, rw, rh, 6.0, ink);
         g.text_centred(rx + rw / 2.0, ry + 10.0, 2.0, ground, "RESET (R)");
+        let (tx, ty, tw, th) = TURN;
+        g.rrect(tx, ty, tw, th, 6.0, ink);
+        g.text_centred(tx + tw / 2.0, ty + 10.0, 2.0, ground, TURN_LABEL);
+    }
+}
+
+const TURN_LABEL: &str = "TURN OVER (T)";
+/// How many columns at the end of a row are kept clear for its program.
+const PROOF_COLS: usize = 14;
+
+fn inside(x: f32, y: f32, (rx, ry, rw, rh): (f32, f32, f32, f32)) -> bool {
+    x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
+}
+
+impl Face {
+    /// A side with the sheet's name at its head.
+    fn headed(sheet: &Sheet, skin: Skin) -> Face {
+        let mut face = Face {
+            lines: Vec::new(),
+            rows: Vec::new(),
+            end: PAPER.1 + PAD,
+        };
+        face.put(PAPER_X, 3.0, skin.ink, sheet.heading);
+        face.end += 32.0;
+        face.put(PAPER_X, 2.0, skin.soft, sheet.title);
+        face.end += 24.0;
+        face
+    }
+
+    /// Whether the text stops short of the bottom row.
+    fn fits(&self) -> bool {
+        self.end <= FOOT_Y - 10.0
+    }
+
+    /// Set `text` where the side ends so far, without moving on.
+    fn put(&mut self, x: f32, scale: f32, colour: Rgba, text: &str) {
+        self.lines.push(Line {
+            x,
+            y: self.end,
+            scale,
+            colour,
+            text: text.to_string(),
+        });
+    }
+
+    /// Set `text` from `x`, wrapped to `cols`, a line at a time. Says where
+    /// its last line ends.
+    fn run(
+        &mut self,
+        x: f32,
+        cols: usize,
+        (scale, line): (f32, f32),
+        ink: Rgba,
+        text: &str,
+    ) -> f32 {
+        let mut end = x;
+        for text in wrap(text, cols) {
+            end = x + Gfx::text_width(&text, scale);
+            self.put(x, scale, ink, &text);
+            self.end += line;
+        }
+        end
     }
 }
 
@@ -165,83 +264,87 @@ pub fn clip(text: &str, cols: usize) -> String {
     }
 }
 
-/// The sheet set at one size.
-fn set(sheet: &Sheet, skin: Skin, (scale, cols, line): (f32, usize, f32)) -> Paper {
-    let mut lines = Vec::new();
-    let mut rows = Vec::new();
-    let mut y = PAPER.1 + PAD;
+/// The front at one size: what the machine is for, and what that promises.
+fn front(sheet: &Sheet, skin: Skin, (scale, cols, line): (f32, usize, f32)) -> Face {
+    let mut face = Face::headed(sheet, skin);
     let x = PAPER_X;
     let gap = line * 0.4;
-    let mut put = |x: f32, y: f32, scale: f32, colour: Rgba, text: &str| {
-        lines.push(Line {
-            x,
-            y,
-            scale,
-            colour,
-            text: text.to_string(),
-        });
-    };
-
-    put(x, y, 3.0, skin.ink, sheet.heading);
-    y += 32.0;
-    put(x, y, 2.0, skin.soft, sheet.title);
-    y += 24.0;
+    let wide = |chars: usize| chars as f32 * ADVANCE * scale;
     for paragraph in sheet.text {
-        y += gap;
-        for text in wrap(paragraph, cols) {
-            put(x, y, scale, skin.ink, &text);
-            y += line;
+        face.end += gap;
+        face.run(x, cols, (scale, line), skin.ink, paragraph);
+    }
+
+    // Each part's name stands in a column of its own, and what it is for
+    // hangs beside it.
+    let names = sheet.parts.iter().map(|(name, _)| name.len());
+    let column = names.max().unwrap_or(0) + 2;
+    for (name, says) in sheet.parts {
+        face.end += gap;
+        face.put(x, scale, skin.accent, name);
+        face.run(
+            x + wide(column),
+            cols - column,
+            (scale, line),
+            skin.ink,
+            says,
+        );
+    }
+
+    if !sheet.claims.is_empty() {
+        face.end += gap * 2.5;
+        face.put(x, scale, skin.accent, "GUARANTEE");
+        face.end += line + 2.0;
+        for (i, claim) in sheet.claims.iter().enumerate() {
+            face.put(x, scale, skin.ink, &format!("{}.", i + 1));
+            face.run(x + wide(3), cols - 3, (scale, line), skin.ink, claim);
         }
     }
-    y += gap * 1.5;
+    face
+}
 
+/// The back at one size: a row for each promise to be broken, then one for
+/// each thing a working of the machine is to be made to do.
+fn back(sheet: &Sheet, skin: Skin, (scale, cols, line): (f32, usize, f32)) -> Face {
+    let mut face = Face::headed(sheet, skin);
+    let x = PAPER_X;
+    let gap = line * 0.4;
     let indent = 7.0 * scale;
     let row_cols = cols - (indent / (ADVANCE * scale)).ceil() as usize;
-    let mut row = |put: &mut dyn FnMut(f32, f32, f32, Rgba, &str), y: &mut f32, text: &str| {
-        let first_y = *y;
-        let mut end = x + indent;
-        for text in wrap(text, row_cols) {
-            end = x + indent + Gfx::text_width(&text, scale);
-            put(x + indent, *y, scale, skin.ink, &text);
-            *y += line;
-        }
-        rows.push(Row {
+    // A row stops short of the edge, so that the program that did it can
+    // stand at the end of its last line.
+    let row = |face: &mut Face, text: &str| {
+        let first_y = face.end;
+        let cols = row_cols - PROOF_COLS;
+        let end = face.run(x + indent, cols, (scale, line), skin.ink, text);
+        face.rows.push(Row {
             first_y,
-            y: *y - line,
+            y: face.end - line,
             scale,
             end,
         });
     };
 
-    // What the sheet promises comes first, then what one working of the
-    // machine is to be made to do.
+    face.end += gap;
     if !sheet.claims.is_empty() {
-        put(x, y, scale, skin.accent, "GUARANTEE");
-        y += line + 2.0;
+        face.put(x, scale, skin.accent, "GUARANTEE");
+        face.end += line + 2.0;
         for claim in &sheet.claims {
-            row(&mut put, &mut y, claim);
+            row(&mut face, claim);
         }
-        y += gap * 0.75;
-        put(x, y, scale, skin.accent, "PROVE IT WRONG.");
-        y += line;
+        face.end += gap * 0.75;
+        face.put(x, scale, skin.accent, "PROVE IT WRONG.");
+        face.end += line;
     }
     if !sheet.tasks.is_empty() {
-        y += gap * 1.5;
-        for text in wrap(&sheet.brief, row_cols) {
-            put(x, y, scale, skin.accent, &text);
-            y += line;
-        }
-        y += 2.0;
+        face.end += gap * 1.5;
+        face.run(x, row_cols, (scale, line), skin.accent, &sheet.brief);
+        face.end += 2.0;
         for task in &sheet.tasks {
-            row(&mut put, &mut y, task);
+            row(&mut face, task);
         }
     }
-    Paper {
-        skin,
-        lines,
-        rows,
-        end: y,
-    }
+    face
 }
 
 /// Break `text` at spaces into lines of at most `cols` characters.
@@ -279,21 +382,72 @@ pub mod tests {
         assert_eq!(clip("CKKKKKKKKKLL", 8), "..KKKKLL");
     }
 
-    /// What every scenario's sheet must pass: its text fits the paper and
-    /// stops short of the bottom row, there is a row for each of `rows`
-    /// things, and each row leaves room for a program as long as `program`.
+    /// What every scenario's sheet must pass: the text of each side fits
+    /// the paper and stops short of the bottom row, the back has a row for
+    /// each of `rows` things and the front none, and each row leaves room
+    /// for a program as long as `program`.
     pub fn check(paper: &Paper, title: &str, rows: usize, program: &str) {
-        for line in &paper.lines {
-            let width = Gfx::text_width(&line.text, line.scale);
-            assert!(width <= PAPER_INNER, "{title}: {}", line.text);
+        for side in &paper.sides {
+            for line in &side.lines {
+                let width = Gfx::text_width(&line.text, line.scale);
+                assert!(width <= PAPER_INNER, "{title}: {}", line.text);
+            }
+            assert!(side.fits(), "{title}: {} past the foot", side.end);
         }
-        assert!(paper.fits(), "{title}: {} past the foot", paper.end);
-        assert_eq!(paper.rows.len(), rows, "{title}");
-        for (i, row) in paper.rows.iter().enumerate() {
+        let [front, back] = &paper.sides;
+        assert!(front.rows.is_empty(), "{title}");
+        assert_eq!(back.rows.len(), rows, "{title}");
+        for (i, row) in back.rows.iter().enumerate() {
             assert!(row.first_y <= row.y, "{title}: row {i}");
             let room = PAPER_X + PAPER_INNER - row.end;
             let program = Gfx::text_width(&format!("  {program}"), row.scale);
             assert!(room >= program, "{title}: row {i}");
         }
+    }
+
+    #[test]
+    fn the_foot_has_room_for_its_buttons() {
+        assert!(RESET.0 + RESET.2 < TURN.0 && TURN.0 + TURN.2 < STAMP.0);
+        assert!(Gfx::text_width(TURN_LABEL, 2.0) + 12.0 <= TURN.2);
+        assert!(TURN_LABEL.contains(TURN_KEY));
+        assert!(Gfx::text_width("88 OF 88 DONE", 2.0) + 12.0 <= STAMP.2);
+        assert!(Paper::turns(TURN.0 + 1.0, TURN.1 + 1.0));
+        assert!(!Paper::resets(TURN.0 + 1.0, TURN.1 + 1.0));
+    }
+
+    /// What is promised is on both sides: stated on the front, and with a
+    /// row to tick on the back. The parts are on the front alone.
+    #[test]
+    fn the_front_states_and_the_back_asks() {
+        let sheet = Sheet {
+            heading: "MANUAL",
+            title: "A MACHINE",
+            text: &["IT VENDS."],
+            parts: &[("COIN", "MONEY."), ("LEVER", "REFUND.")],
+            claims: vec!["IT NEVER LOSES."],
+            brief: "ORDERS:".to_string(),
+            tasks: vec!["A COIN BACK."],
+        };
+        let skin = Skin {
+            ground: rgb(0xffffff),
+            ink: rgb(0x000000),
+            soft: rgb(0x888888),
+            accent: rgb(0xff0000),
+        };
+        let mut paper = Paper::new(&sheet, skin);
+        check(&paper, "A MACHINE", 2, "CCK");
+        let has = |side: &Face, text: &str| side.lines.iter().any(|l| l.text == text);
+        let [front, back] = &paper.sides;
+        for text in ["IT VENDS.", "COIN", "REFUND.", "1.", "IT NEVER LOSES."] {
+            assert!(has(front, text), "{text}");
+        }
+        assert!(!has(front, "A COIN BACK.") && !has(back, "REFUND."));
+        assert!(has(back, "IT NEVER LOSES.") && has(back, "A COIN BACK."));
+        // What a part is for starts clear of the longest name.
+        let says = front.lines.iter().find(|l| l.text == "MONEY.").unwrap();
+        assert!(says.x >= PAPER_X + Gfx::text_width("LEVER ", says.scale));
+        assert!(!paper.turned());
+        paper.show(true);
+        assert!(paper.turned());
     }
 }
