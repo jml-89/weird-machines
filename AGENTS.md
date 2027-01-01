@@ -14,10 +14,15 @@ current: update it in the same change that makes it wrong.
   an audio context, and nothing else. If logic is growing in TypeScript, it
   belongs in Rust.
 
-Dependencies point one way: web crate → kernel. Never the reverse.
+- A second browser-free crate, `wm-computer`, is the same engine told as a
+  computer: registers, stores, queues and rules for wheels, hoppers, chutes and
+  linkages. It has its own programs (`wm_computer::programs()`; one so far,
+  ACC-13 in `acc13.rs`) and the same tests of them as the kernel has of levels.
 
-Layout: `kernel/` is the kernel (`wm-kernel`), `web/` is the web crate (`wm-web`)
-with its `index.html`. `Trunk.toml` at the root points Trunk at it, so run `trunk`
+Dependencies point one way: web crate → kernel and computer. Never the reverse.
+
+Layout: `kernel/` is the kernel (`wm-kernel`), `computer/` is `wm-computer`,
+`web/` is the web crate (`wm-web`) with its `index.html`. `Trunk.toml` at the root points Trunk at it, so run `trunk`
 from the root. There is no TypeScript yet: Trunk loads the module and the wasm
 entry point finds the canvas and opens the audio context itself.
 
@@ -46,8 +51,18 @@ falls as a flap under that, and any other as a dial on a rack. Every linkage
 that moves something is a rod from what works it to what it moves, and lights
 when the kernel says it worked. An input that puts a token in a chute is drawn
 as a slot; otherwise only its name (`COIN`, `KNOB`, anything else is a lever)
-picks how its control is drawn. The view has room for two slots, one chute with
+picks how its control is drawn, and its name's first letter is its key. The view has room for two slots, one chute with
 one hopper fed by it, and three dials; its tests fail a machine that needs more.
+
+The web crate opens on a menu (`menu.rs`) with a card for every level and every
+program; `scenario.rs` is the one place that knows there are two kinds. M or
+Escape leads back from either, so no control may take the key M or sit under
+`menu::BACK`. A program is shown by `console.rs` as a front panel: lamps for
+each register, the queue's cells, a counter for each store, what the last press
+let out, and the rule table written out, a rule lighting when it fires and
+showing red when a guard stops it. The panel has room for one queue and two
+stores; its tests fail a device that needs more. Both views put the same sheet
+beside the machine (`paper.rs`): text, promises, and a row for each thing to do.
 
 ## Workflow
 

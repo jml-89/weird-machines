@@ -2,8 +2,12 @@
 //! that passes the player's inputs to the kernel and shows what came of them.
 
 mod audio;
+mod console;
 mod font;
 mod gfx;
+mod menu;
+mod paper;
+mod scenario;
 mod view;
 
 use std::cell::RefCell;
@@ -11,11 +15,10 @@ use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, KeyboardEvent, MouseEvent, Window};
-use wm_kernel::Session;
 
 use audio::Audio;
-use gfx::{rgb, Fit, Gfx};
-use view::{Action, View};
+use gfx::{Fit, Gfx};
+use scenario::Scenario;
 
 type FrameFn = Closure<dyn FnMut(f64)>;
 
@@ -24,49 +27,47 @@ struct App {
     canvas: HtmlCanvasElement,
     gfx: Gfx,
     audio: Audio,
-    /// One sitting at each machine. What has been proved at one is kept
-    /// while the player is at another.
-    sessions: Vec<Session>,
-    /// Which of them is on the stage.
-    index: usize,
-    view: View,
+    scenarios: Vec<Scenario>,
+    /// Which of them is on the stage. None is: the menu is.
+    at: Option<usize>,
     last_frame: Option<f64>,
 }
 
 impl App {
-    fn act(&mut self, action: Action) {
-        self.audio.wake();
-        match action {
-            Action::Input(input) => {
-                let events = self.sessions[self.index].press(input);
-                self.view.enqueue(events);
-            }
-            Action::Reset => self.load(self.index),
-            Action::Level(index) => self.load(index),
-        }
-    }
-
-    /// Put this machine on the stage, as it was built.
-    fn load(&mut self, index: usize) {
-        self.index = index;
-        self.sessions[index].reset();
-        self.view = View::new(self.sessions[index].level(), index, self.sessions.len());
+    /// Put this scenario on the stage, as it was built.
+    fn open(&mut self, index: usize) {
+        self.scenarios[index].restart();
+        self.at = Some(index);
     }
 
     fn click(&mut self, x: f32, y: f32) {
+        self.audio.wake();
         let fit = Fit::new(
             self.canvas.client_width() as f32,
             self.canvas.client_height() as f32,
         );
         let (x, y) = fit.to_stage(x, y);
-        if let Some(action) = self.view.hit(x, y) {
-            self.act(action);
+        match self.at {
+            None => {
+                if let Some(index) = menu::hit(x, y, self.scenarios.len()) {
+                    self.open(index);
+                }
+            }
+            Some(_) if menu::back_hit(x, y) => self.at = None,
+            Some(index) => self.scenarios[index].click(x, y),
         }
     }
 
     fn key(&mut self, key: &str) {
-        if let Some(action) = self.view.key(key) {
-            self.act(action);
+        self.audio.wake();
+        match self.at {
+            None => {
+                if let Some(index) = menu::key(key, self.scenarios.len()) {
+                    self.open(index);
+                }
+            }
+            Some(_) if menu::leaves(key) => self.at = None,
+            Some(index) => self.scenarios[index].key(key),
         }
     }
 
@@ -87,10 +88,20 @@ impl App {
             self.canvas.set_height(h);
         }
 
-        let session = &self.sessions[self.index];
-        self.view.update(dt, &self.audio, session);
-        self.gfx.begin(w, h, rgb(0x17150f));
-        self.view.draw(&mut self.gfx, session);
+        match self.at {
+            None => {
+                let cards: Vec<_> = self.scenarios.iter().map(Scenario::card).collect();
+                self.gfx.begin(w, h, menu::GROUND);
+                menu::draw(&mut self.gfx, &cards);
+            }
+            Some(index) => {
+                let scenario = &mut self.scenarios[index];
+                scenario.update(dt, &self.audio);
+                self.gfx.begin(w, h, scenario.ground());
+                scenario.draw(&mut self.gfx);
+                menu::draw_back(&mut self.gfx);
+            }
+        }
         self.gfx.end();
     }
 }
@@ -103,16 +114,13 @@ fn run() -> Result<(), JsValue> {
         .ok_or("no #stage canvas")?
         .dyn_into()?;
 
-    let levels = wm_kernel::levels();
-    let view = View::new(&levels[0], 0, levels.len());
     let app = Rc::new(RefCell::new(App {
         gfx: Gfx::new(&canvas)?,
         window: window.clone(),
         canvas: canvas.clone(),
         audio: Audio::default(),
-        view,
-        sessions: levels.into_iter().map(Session::new).collect(),
-        index: 0,
+        scenarios: Scenario::all(),
+        at: None,
         last_frame: None,
     }));
 
