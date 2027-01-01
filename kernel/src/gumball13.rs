@@ -166,6 +166,7 @@ pub fn level() -> Level {
 
     Level {
         title: "GUMBALL VENDOR NO. 13",
+        blurb: "A VENDOR THAT GIVES YOUR MONEY BACK. PUT COINS IN. GET MORE OUT.",
         parts: &[
             ("COIN", "MONEY. TWO BUY A GUMBALL."),
             ("SLUG", "NOT MONEY. IT BUYS NOTHING."),
@@ -211,6 +212,8 @@ pub fn level() -> Level {
             turn_of_the_knob("8 COINS BACK: MORE THAN THE ESCROW HOLDS.", &[(COIN_BACK, 8)]),
         ],
         money: A_COIN,
+        till: None,
+        starts: Vec::new(),
         machine: Machine {
             wheels: vec![
                 Wheel {

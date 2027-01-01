@@ -12,8 +12,12 @@
 //! own table; the only thing taken on trust is an input's name, which picks
 //! how its control is drawn, unless the table shows it to be a slot. But the
 //! cabinet has room for two slots, one chute with one hopper under it, and
-//! three dials, which is the one machine there is. The tests fail a machine
-//! that needs more.
+//! three dials, which is as much as either machine there is needs. The tests
+//! fail a machine that needs more.
+//!
+//! A level whose tape is worked from several starts is shown from one of
+//! them at a time. Which one is the session's to say; this draws the machine
+//! it is handed, and the sheet has a box to pick each start by.
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
@@ -26,7 +30,7 @@ use wm_kernel::{
 use crate::audio::{Audio, Sound};
 use crate::font::ADVANCE;
 use crate::gfx::{alpha, rgb, Gfx, Rgba, Xf};
-use crate::paper::{clip, Mark, Paper, Sheet, Skin, TURN_KEY};
+use crate::paper::{clip, Mark, Paper, Sheet, Skin, Tasks, TURN_KEY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -34,7 +38,14 @@ pub enum Action {
     Reset,
     /// Turn the sheet over.
     Turn,
+    /// Look at the tape worked from this start.
+    Watch(usize),
+    /// Look at it worked from the start after the one looked at now.
+    WatchNext,
 }
+
+/// The key that moves on to the next start. No control may take it.
+pub const WATCH_KEY: char = 'F';
 
 const BACKDROP: Rgba = rgb(0x1f1c15);
 const SHELF: Rgba = rgb(0x3b2c1c);
@@ -315,6 +326,11 @@ pub struct View {
     lifting: Vec<(f32, usize)>,
     /// Each order's verdict, as far as has been played back.
     verdicts: Vec<Verdict>,
+    /// For each order that is to be done from every start, which starts the
+    /// tape does it from, as far as has been played back.
+    cases: Vec<Vec<bool>>,
+    /// How many starts the level has.
+    starts: usize,
     /// Whether the control being played back has moved anything yet.
     worked: bool,
     /// Counts clicks, so that a fast cascade need not sound every one.
@@ -372,9 +388,14 @@ fn feeler(i: usize, n: usize) -> (f32, f32) {
 }
 
 impl View {
+    /// The level's machine as built.
     pub fn new(level: &Level) -> View {
-        let machine = &level.machine;
+        View::of(level, &level.machine)
+    }
 
+    /// One of the level's machines, as it stands before anything is done to
+    /// it.
+    pub fn of(level: &Level, machine: &Machine) -> View {
         let mut rack = RACK.iter();
         let dials: Vec<Dial> = machine
             .wheels
@@ -562,6 +583,15 @@ impl View {
             in_tray: Vec::new(),
             falling: VecDeque::new(),
             verdicts: vec![Verdict::Open; level.orders.len()],
+            cases: level
+                .orders
+                .iter()
+                .map(|o| match o.goal {
+                    Goal::Program { .. } => vec![false; level.begins()],
+                    _ => Vec::new(),
+                })
+                .collect(),
+            starts: level.begins(),
             worked: false,
             ticks: 0,
             pace: 1.0,
@@ -577,6 +607,8 @@ impl View {
     pub fn hit(&self, x: f32, y: f32) -> Option<Action> {
         if let Some(c) = self.controls.iter().find(|c| c.hit(x, y)) {
             Some(Action::Input(c.input))
+        } else if let Some(start) = self.paper.case_at(x, y) {
+            Some(Action::Watch(start))
         } else {
             sheet_hit(x, y)
         }
@@ -598,7 +630,8 @@ impl View {
     }
 
     /// What this key does: an input's initial works it, R resets, T turns
-    /// the sheet over, and the space bar turns the knob.
+    /// the sheet over, F moves on to the next start where there is more than
+    /// one, and the space bar turns the knob.
     pub fn key(&self, key: &str) -> Option<Action> {
         let mut chars = key.chars();
         let (Some(c), None) = (chars.next(), chars.next()) else {
@@ -614,6 +647,8 @@ impl View {
             Some(Action::Input(control.input))
         } else if c == TURN_KEY {
             Some(Action::Turn)
+        } else if c == WATCH_KEY && self.starts > 1 {
+            Some(Action::WatchNext)
         } else {
             (c == 'R').then_some(Action::Reset)
         }
@@ -705,6 +740,11 @@ impl View {
         if self.settled() && self.verdicts != session.verdicts() {
             audio.play(Sound::Falsified);
             self.verdicts = session.verdicts().to_vec();
+        }
+        if self.settled() {
+            for (order, cases) in self.cases.iter_mut().enumerate() {
+                *cases = session.cases(order);
+            }
         }
     }
 
@@ -1290,13 +1330,16 @@ impl View {
             _ => (ALARM, format!("POCKET: {} UP", many(pocket.unsigned_abs()))),
         };
         g.text(x, y, 2.0, colour, &standing);
-        let reset = "R: RESET";
+        let reset = match session.level().starts.get(session.watched()) {
+            Some(start) => format!("{WATCH_KEY}: FROM {}   R: RESET", start.name),
+            None => "R: RESET".to_string(),
+        };
         g.text(
-            x + LEDGER_W - Gfx::text_width(reset, 1.5),
+            x + LEDGER_W - Gfx::text_width(&reset, 1.5),
             y + 2.0,
             1.5,
             HINT,
-            reset,
+            &reset,
         );
 
         let name = |i: &InputId| initial(machine.inputs[i.0]);
@@ -1323,10 +1366,11 @@ impl View {
                 Mark {
                     done: self.verdicts[i] == Verdict::Falsified,
                     proof: proof.map(|tape| tape.iter().map(name).collect()),
+                    cases: self.cases[i].clone(),
                 }
             })
             .collect();
-        self.paper.draw(g, &marks);
+        self.paper.draw(g, &marks, session.watched());
     }
 }
 
@@ -1389,21 +1433,51 @@ fn sheet_hit(x: f32, y: f32) -> Option<Action> {
 }
 
 /// What this level's manual says. On its front, what each part is for and
-/// what that promises; on its back, a row for each promise and for each thing
-/// one working of an input is to be made to pay.
+/// what that promises; on its back, a row for each promise and then for each
+/// thing the machine is to be made to do, a kind at a time.
 fn sheet(level: &Level) -> Sheet<'_> {
-    let is_pull = |o: &&wm_kernel::Order| matches!(o.goal, Goal::Pull { .. });
-    let claims = level.orders.iter().take_while(|o| !is_pull(o)).count();
-    let brief = match level.orders.get(claims).map(|o| &o.goal) {
-        Some(Goal::Pull { input, .. }) => {
+    let claims = level.orders.iter().filter(|o| o.goal.is_claim()).count();
+    let money = level.machine.kinds[level.money.0];
+    let brief = |goal: &Goal| match *goal {
+        Goal::Pull { input, .. } => {
             let input = level.machine.inputs[input.0];
-            let money = level.machine.kinds[level.money.0];
             format!(
                 "ORDERS. ONE WORKING OF THE {input} TO PAY EACH, AND NOT A {money} OUT OF POCKET:"
             )
         }
+        Goal::Hold { wheel, .. } => {
+            let wheel = level.machine.wheels[wheel.0].name;
+            format!(
+                "SET THE {wheel}. LEAVE IT READING EACH OF THESE, AND NOT A {money} OUT OF POCKET:"
+            )
+        }
+        Goal::Program { wheel, .. } => {
+            let wheel = level.machine.wheels[wheel.0].name;
+            format!(
+                "PROGRAM IT. YOUR TAPE IS WORKED FROM EVERY START BELOW AT ONCE, AND IS TO LEAVE THE {wheel} SO FROM ALL OF THEM, NOT A {money} OUT OF POCKET FROM ANY. PICK A START, OR PRESS {WATCH_KEY}, TO WATCH IT WORKED FROM THERE:"
+            )
+        }
         _ => String::new(),
     };
+    // Orders that ask the same kind of thing stand together under one brief.
+    let mut tasks: Vec<Tasks> = Vec::new();
+    let mut last = None;
+    for order in &level.orders[claims..] {
+        let kind = std::mem::discriminant(&order.goal);
+        if last != Some(kind) {
+            let starts = level.starts.iter().map(|s| s.name);
+            let several = matches!(order.goal, Goal::Program { .. });
+            tasks.push(Tasks {
+                brief: brief(&order.goal),
+                rows: Vec::new(),
+                cases: starts.filter(|_| several).collect(),
+            });
+            last = Some(kind);
+        }
+        if let Some(tasks) = tasks.last_mut() {
+            tasks.rows.push(order.text);
+        }
+    }
     let text = |o: &wm_kernel::Order| o.text;
     Sheet {
         heading: "OPERATOR'S MANUAL",
@@ -1411,8 +1485,7 @@ fn sheet(level: &Level) -> Sheet<'_> {
         text: &[],
         parts: level.parts,
         claims: level.orders[..claims].iter().map(text).collect(),
-        brief,
-        tasks: level.orders[claims..].iter().map(text).collect(),
+        tasks,
     }
 }
 
@@ -1459,6 +1532,7 @@ fn initial(name: &str) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wm_kernel::gumball1 as first;
     use wm_kernel::gumball13 as vendor;
     use wm_kernel::levels;
 
@@ -1468,8 +1542,14 @@ mod tests {
 
     /// Play `tape` on No. 13 to the end and hand back the view and session.
     fn played(tape: &str) -> (View, Session) {
-        let mut session = Session::new(vendor::level());
-        let mut view = View::new(session.level());
+        played_on(vendor::level(), 0, tape)
+    }
+
+    /// Play `tape` on this level, looked at from this start, to the end.
+    fn played_on(level: Level, start: usize, tape: &str) -> (View, Session) {
+        let mut session = Session::new(level);
+        session.watch(start);
+        let mut view = View::of(session.level(), session.begun());
         let audio = Audio::default();
         for c in tape.chars() {
             let Some(Action::Input(input)) = view.key(&c.to_string()) else {
@@ -1481,6 +1561,7 @@ mod tests {
             }
             assert!(view.settled(), "{tape}: still playing");
         }
+        view.update(1.0 / 60.0, &audio, &session);
         (view, session)
     }
 
@@ -1722,7 +1803,7 @@ mod tests {
                 }
                 let key = initial(c.name);
                 assert!(
-                    key != 'R' && key != TURN_KEY && !crate::menu::takes(key),
+                    !['R', TURN_KEY, WATCH_KEY].contains(&key) && !crate::menu::takes(key),
                     "{t}: {} takes a key",
                     c.name
                 );
@@ -1757,6 +1838,83 @@ mod tests {
         assert_eq!(view.key("9"), None);
         assert_eq!(view.key("x"), None);
         assert_eq!(view.key("Shift"), None);
+        // It has one start, so there is no next one to move on to.
+        assert_eq!(view.key("f"), None);
+        let view = View::new(&first::level());
+        assert_eq!(view.key("f"), Some(Action::WatchNext));
+        assert_eq!(view.key("k"), Some(Action::Input(first::KNOB)));
+    }
+
+    /// No. 1 is the least the cabinet can show: a slot over a tube that
+    /// holds nothing for long, the box under it, and one dial.
+    #[test]
+    fn the_first_vendor_is_a_slot_a_box_and_a_dial() {
+        let view = View::new(&first::level());
+        assert!(view.dials.iter().all(|d| d.role == Role::Dial));
+        assert_eq!((view.dials.len(), view.fed), (1, vec![false, true]));
+        let kinds: Vec<Kind> = view.controls.iter().map(|c| c.kind).collect();
+        assert!(kinds == [Kind::Slot, Kind::Knob, Kind::Lever]);
+        assert!(!view.lifts && view.feelers.is_empty());
+        // The dial has a pawl where the slot is stopped and one where the
+        // knob and the lever are, and none at 1.
+        let mut pawls: Vec<u8> = view.pawls.iter().map(|p| p.notch.at).collect();
+        pawls.sort_unstable();
+        assert_eq!(pawls, [0, first::FULL]);
+    }
+
+    /// From whichever start it is looked at, what is shown once the tape has
+    /// been played is what the kernel holds there.
+    #[test]
+    fn the_first_vendor_is_shown_as_the_kernel_holds_it_from_every_start() {
+        for start in 0..first::level().begins() {
+            for tape in ["", "CK", "CKLL", "CCCCCCKKK", "LLLLLCKL", "KKLKKCKL"] {
+                let (view, session) = played_on(first::level(), start, tape);
+                let at = format!("{tape} from {start}");
+                assert!(view.tube.as_ref().unwrap().holds.is_empty(), "{at}");
+                for (h, hopper) in session.machine().hoppers.iter().enumerate() {
+                    assert_eq!(view.in_globe[h], hopper.count, "{at}: {}", hopper.name);
+                }
+                let credit = session.machine().wheel(first::CREDIT);
+                let shown = view.dials[0].goal.rem_euclid(credit.size as f32);
+                assert_eq!(shown, credit.pos as f32, "{at}");
+                assert_eq!(view.verdicts, session.verdicts(), "{at}");
+                let cases: Vec<_> = (0..view.cases.len()).map(|i| session.cases(i)).collect();
+                assert_eq!(view.cases, cases, "{at}");
+                // Every coin the lever handed back is in the tray. A coin is
+                // turned away at the slot only in the long tape, or when
+                // the dial began full.
+                let back = view.in_tray.iter().filter(|&&t| t == Tok::Chip(0)).count();
+                let paid = tape.chars().filter(|&c| c == 'C').count();
+                if paid <= 1 && start < usize::from(first::FULL) {
+                    let pocket = paid as i64 - back as i64;
+                    assert_eq!(pocket, session.out_of_pocket(), "{at}");
+                }
+            }
+        }
+        // The last order is ticked from wherever it is watched.
+        let (view, session) = played_on(first::level(), 3, "LLLLLCKL");
+        assert_eq!(view.verdicts[4], Verdict::Falsified);
+        assert_eq!(view.cases[4], [true; 6]);
+        assert_eq!(session.watched(), 3);
+    }
+
+    /// The back of the sheet has the guarantee, then each kind of thing to
+    /// do under a brief of its own, and a box for each start only where the
+    /// tape is worked from them all.
+    #[test]
+    fn orders_of_a_kind_stand_together_on_the_sheet() {
+        let level = first::level();
+        let sheet = sheet(&level);
+        assert_eq!(sheet.claims.len(), 2);
+        let rows: Vec<usize> = sheet.tasks.iter().map(|t| t.rows.len()).collect();
+        assert_eq!(rows, [2, 1]);
+        assert!(sheet.tasks[0].cases.is_empty());
+        assert_eq!(sheet.tasks[1].cases, ["0", "1", "2", "3", "4", "5"]);
+        assert!(sheet.tasks[0].brief.contains("CREDIT") && sheet.tasks[1].brief.contains(" F,"));
+        let level = vendor::level();
+        let sheet = super::sheet(&level);
+        assert_eq!((sheet.claims.len(), sheet.tasks.len()), (3, 1));
+        assert_eq!(sheet.tasks[0].rows.len(), 6);
     }
 
     #[test]
@@ -1885,6 +2043,6 @@ mod tests {
         assert!(LEDGER.1 + 20.0 + 14.0 <= crate::gfx::STAGE_H);
         assert!(LEDGER.0 + LEDGER_W <= crate::paper::PAPER.0);
         let worst = Gfx::text_width("POCKET: 100 COINS DOWN", 2.0);
-        assert!(worst + Gfx::text_width("  R: RESET", 1.5) <= LEDGER_W);
+        assert!(worst + Gfx::text_width("  F: FROM 5   R: RESET", 1.5) <= LEDGER_W);
     }
 }
