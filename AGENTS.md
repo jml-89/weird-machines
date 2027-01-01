@@ -62,21 +62,26 @@ wheel's workings in it. The first orders are its guarantee, which is false:
 things it says cannot be done: an `Audit` (a wheel reads what a hopper has
 gained) and an `Earned` (a till keeps no more than the price of what was
 sold). The rest are things to make it do, which the manual says nothing about.
-They reckon no money and are asked of a wheel that is the machine's
-bookkeeping: a `Read` is a reading to leave it at, a `Round` is to send it on
-from its last figure, and an `Always` is a `Read` by one tape from every one
-of the level's `starts`. A session works the tape on the machine from every
+They reckon no money and are asked of the machine's bookkeeping: a wheel, or
+several read together as the figures of one number, the highest place first.
+A `Read` is a reading to leave it at, a `Round` is to send its highest wheel
+on from its last figure, and an `Always` is a `Read` by one tape from every
+one of the level's `starts`. A session works the tape on the machine from every
 start at once; the player looks at one of them, and every order but an
 `Always` is judged on the first, the machine as built. Nothing reckons money:
 nobody is asked what they paid or what they got back.
 
 Each level has a module of its own and a place in `wm_kernel::levels()`.
 There are two. Gumball Vendor No. 2 (`gumball2.rs`) is the register: a coin
-waits in an escrow, the knob drops it in the till, a wheel for the owner counts
-what lands there, and an empty globe has the till pass the coin back up. Sold
-out, the knob is one more on the wheel with the same coin. No. 3
-(`gumball3.rs`) is that machine, built by the same function, with a smaller
-wheel and a safeguard: the till passes nothing up while the wheel reads 0. The
+waits in an escrow with room for one (a second comes straight back), the knob
+drops it in the till, a counter for the owner counts what lands there, and an
+empty globe has the till pass the coin back up. The counter is two wheels of
+ten with a carry, and the player comes to the machine late: 89 of its ninety
+gumballs sold, 89 in the till, 89 on the counter. Sold out, the knob is one
+more on the counter with the same coin: the machine is a clicker. No. 3
+(`gumball3.rs`) is that machine, built by the same function, with one small
+wheel for a counter, one gumball, and a safeguard: the till passes nothing up
+while the wheel reads 0. The
 turn that brings the wheel round keeps the coin, and that is the branch. Give a new
 level a test that pins a shortest program for every order with
 `level::shortest`, one that shows its guarantee holds when it is used as
@@ -91,20 +96,24 @@ describing either as general.
 
 The view (`web/src/view.rs`) draws a machine cut away, from its table. It
 knows no level by name, but it has room for only one shape of machine: one
-slot, one chute with one hopper fed by it and a lift back up, one dial, a knob,
-a lever, and one feeler in the globe's pipe for what answers its giving
-nothing. Its tests fail a machine that needs more. Every linkage that moves
-something is a rod from what works it to what it moves, and lights when the
-kernel says it worked. An input that puts a token in a chute is drawn as a
+slot, one chute with a shaft under it to the tray, one hopper fed by it in a
+box beside the shaft with a lift back up, one dial or one counter of two
+drums (wheels that carry are a counter), a knob, a lever, and one feeler in
+the globe's pipe for what answers its giving nothing. Its tests fail a
+machine that needs more. Every linkage that moves something is a rod from
+what works it to what it moves, or a run of rods through all it moves in
+order, and lights when the kernel says it worked. No rod crosses another:
+keep that test passing when a part is moved. A coin the chute has no room
+for is shown coming back out of the slot. An input that puts a token in a chute is drawn as a
 slot; otherwise only its name (`COIN`, `KNOB`, anything else is a lever) picks
 how its control is drawn, and its name's first letter is its key. It draws the
 machine it is handed, which for a level with several starts is the one the
 session says is being looked at.
 
 The engine (`machine.rs`) can do more than any level asks of it or the view
-can show: a linkage worked by a wheel coming round, by what leaves a chute or
-lands in the tray, or by a chute running dry, and tokens of more than one
-kind. Expect the next rung to need new parts in the view, and say so in the
+can show: a linkage worked by what leaves a chute or lands in the tray, or by
+a chute running dry, and tokens of more than one kind. Of a wheel coming
+round the view can show only a carry to the next drum. Expect the next rung to need new parts in the view, and say so in the
 change that adds them.
 
 The web crate opens on a menu (`menu.rs`) with a card for every level;

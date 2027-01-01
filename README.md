@@ -11,12 +11,13 @@ and then to find the computer that is in the machine by accident.
 There are two so far.
 
 **Gumball Vendor No. 2** is where to begin. A coin waits in an escrow, the
-knob drops it in the till and the globe gives a gumball, and a wheel for the
-owner counts what lands in the till. When the globe is empty the till passes
-the coin back up, as the sheet says it will. Nothing can feel a coin leave the
-till, so the wheel has counted it all the same, and counts it again at every
-turn of the knob. Sold out, the vendor is a register: it holds a number you
-chose.
+knob drops it in the till and the globe gives a gumball, and a two-wheel
+counter for the owner counts what lands in the till. You come to it with one
+gumball left of ninety and the counter at 89. When the globe is empty the till
+passes the coin back up, as the sheet says it will. Nothing can feel a coin
+leave the till, so the counter has counted it all the same, and counts it
+again at every turn of the knob. Sold out, the vendor is a very complicated
+clicker, and a register: it holds a number you chose.
 
 **Gumball Vendor No. 3** is that vendor with a safeguard: the till hands
 nothing back while the wheel reads 0, since a till that has taken nothing has

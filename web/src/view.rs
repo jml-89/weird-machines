@@ -4,15 +4,24 @@
 //!
 //! The machine is drawn cut away, so that what it is made of can be read off
 //! it: a chute as a tube, a wheel as a dial, and every linkage as a rod from
-//! what works it to what it moves. A rod lights when its linkage works.
+//! what works it to what it moves. A linkage that moves several things is a
+//! run of rods through them, in the order it moves them. A rod lights when
+//! its linkage works. Wheels that carry one to the next are the drums of one
+//! counter, the highest place on the left.
+//!
+//! The coin's way is down the left: the slot, the tube under it, and a shaft
+//! from the tube's foot straight down to the tray. A hopper the tube feeds
+//! is a box to one side of the shaft, with a lift from it back up to the
+//! tube's mouth. The controls stand beside the tube with a rod each to its
+//! foot. The globe's pipe is down the right, and the bookkeeping is between.
 //!
 //! No machine is named here. Parts are found and laid out from the machine's
 //! own table; the only thing taken on trust is an input's name, which picks
 //! how its control is drawn, unless the table shows it to be a slot. But the
-//! cabinet has room for one slot, one chute with one hopper under it, one
-//! dial, and one feeler in the globe's pipe for whatever answers its giving
-//! nothing, which is as much as any machine there is needs. The tests fail a
-//! machine that needs more.
+//! cabinet has room for one slot, one chute with one hopper beside its
+//! shaft, one dial or one counter, and one feeler in the globe's pipe for
+//! whatever answers its giving nothing, which is as much as any machine
+//! there is needs. The tests fail a machine that needs more.
 //!
 //! A level whose tape is worked from several starts is shown from one of
 //! them at a time. Which one is the session's to say; this draws the machine
@@ -78,7 +87,7 @@ const BALLS: [Rgba; 6] = [
 ];
 
 // Where things are on the stage. The machine has the left of it.
-const GLOBE: (f32, f32, f32) = (430.0, 104.0, 86.0);
+const GLOBE: (f32, f32, f32) = (470.0, 104.0, 86.0);
 const CABINET: (f32, f32, f32, f32) = (30.0, 214.0, 540.0, 400.0);
 /// The opening in the cabinet's front that the works are seen through.
 const WINDOW: (f32, f32, f32, f32) = (44.0, 228.0, 512.0, 372.0);
@@ -87,33 +96,49 @@ const WINDOW: (f32, f32, f32, f32) = (44.0, 228.0, 512.0, 372.0);
 const GATE: (f32, f32) = (GLOBE.0, 238.0);
 const DOOR: (f32, f32) = (GLOBE.0, 568.0);
 const PIPE_HALF: f32 = 15.0;
-/// The feeler that tells when the globe was asked for a token and had none.
-const EMPTY_PIN: (f32, f32) = (GATE.0 - PIPE_HALF - 14.0, GATE.1 + 22.0);
+/// Where the rod that opens the gate takes hold of it.
+const GATE_PIN: (f32, f32) = (GATE.0 - PIPE_HALF - 9.0, GATE.1);
 
 /// The slot. It stands over the tube's mouth.
-const SLOT: (f32, f32) = (98.0, 262.0);
+const SLOT: (f32, f32) = (110.0, 262.0);
 const SLOT_HALF: f32 = 26.0;
 /// The chute's tube ends here, however much it holds, and its tokens rest
 /// `TUBE_PITCH` apart. Its mouth can be no higher than `MOUTH_Y`.
-const FOOT: (f32, f32) = (131.0, 438.0);
+const FOOT: (f32, f32) = (SLOT.0, 362.0);
 #[cfg(test)]
-const MOUTH_Y: f32 = 298.0;
+const MOUTH_Y: f32 = SLOT.1 + SLOT_HALF + 18.0;
 const TUBE_PITCH: f32 = 22.0;
 const CHIP_R: f32 = 9.5;
-/// The box under the tube, for a hopper the chute feeds.
-const TILL_BOX: (f32, f32, f32, f32) = (66.0, 550.0, 58.0, 42.0);
+/// Where the rods that let the tube's first token go take hold of it.
+const FOOT_PIN: (f32, f32) = (FOOT.0 + 16.0, FOOT.1 - TUBE_PITCH / 2.0);
+/// Where the shaft under the tube forks: straight on to the tray, or aside
+/// into the box.
+const FORK: (f32, f32) = (FOOT.0, 440.0);
+const SHAFT_HALF: f32 = 12.0;
+/// The box beside the shaft, for a hopper the chute feeds.
+const TILL_BOX: (f32, f32, f32, f32) = (134.0, 500.0, 58.0, 42.0);
 /// The pipe a box passes its tokens back up to the tube's mouth by.
-const LIFT_X: f32 = 54.0;
-/// The way from the tube's foot to the tray.
-const THROAT: ((f32, f32), (f32, f32)) = ((153.0, 540.0), (214.0, 600.0));
-/// Where the wheel is mounted.
-const DIAL: (f32, f32) = (300.0, 312.0);
+const LIFT_X: f32 = 58.0;
+/// The feeler that tells when the globe was asked for a token and had none.
+/// It is level with the box, and the rod from it runs straight across.
+const EMPTY_PIN: (f32, f32) = (GATE.0 - PIPE_HALF - 14.0, TILL_BOX.1 + TILL_BOX.3 / 2.0);
+/// Where the bookkeeping is mounted: one wheel as a dial, or several that
+/// carry as the drums of a counter.
+const DIAL: (f32, f32) = (355.0, 455.0);
 const DIAL_R: f32 = 28.0;
 /// How far outside the rim a pawl's pivot sits.
 const PAWL_REACH: f32 = 11.0;
-const KNOB: (f32, f32) = (505.0, 298.0);
+/// How far apart a counter's drums are, and half the height of its case.
+const DRUM_PITCH: f32 = 36.0;
+const CASE_HALF: f32 = 25.0;
+/// How far a drum's figures are apart on it.
+const FIGURE_PITCH: f32 = 22.0;
+/// How far outside its case a counter's pins are: the one it is sent on by,
+/// the one a run of rods goes on from, and those its carries turn on.
+const LUG: f32 = 8.0;
+const KNOB: (f32, f32) = (260.0, 300.0);
 const KNOB_R: f32 = 28.0;
-const LEVER: (f32, f32) = (505.0, 498.0);
+const LEVER: (f32, f32) = (260.0, 410.0);
 
 const TRAY: (f32, f32, f32, f32) = (70.0, 620.0, 440.0, 50.0);
 const TRAY_R: f32 = 15.0;
@@ -151,6 +176,8 @@ struct Control {
     goal: f32,
     /// Fades from 1 to 0 after a pawl refuses this control.
     shake: f32,
+    /// A slot's coin coming straight back out of it: fades from 1 to 0.
+    back: f32,
 }
 
 impl Control {
@@ -350,6 +377,7 @@ impl View {
                     at: 0.0,
                     goal: 0.0,
                     shake: 0.0,
+                    back: 0.0,
                 }
             })
             .collect();
@@ -360,26 +388,41 @@ impl View {
             effects().any(|e| matches!(*e, Effect::Fall { to, .. } if to == into))
         };
         let fed: Vec<bool> = (0..machine.hoppers.len()).map(feeds).collect();
-        // A rod from whatever works each linkage to each thing it moves. A
-        // slot stands over the tube's mouth and a fall needs no rod. Nothing
-        // any machine has yet is worked by a wheel coming round, by what
-        // leaves the tube or lands in the tray, or by the tube running dry:
-        // there is nowhere here to draw a rod from for those.
+        // A wheel that is sent on by another's coming round is the next
+        // drum of its counter.
+        let carried = |trigger: Trigger| match trigger {
+            Trigger::Wrap { wheel, .. } => Some(wheel.0),
+            _ => None,
+        };
+        let drums = dials.len();
+        let drum = |wheel: usize| drum_pin(drums, wheel);
+        // A run of rods from whatever works each linkage through each thing
+        // it moves, in order. A slot stands over the tube's mouth and needs
+        // none. Nothing any machine has yet is worked by what leaves the
+        // tube or lands in the tray, or by the tube running dry: there is
+        // nowhere here to draw a rod from for those.
         let from = |trigger: Trigger| match trigger {
             Trigger::Input(i) => Some((controls[i.0].x, controls[i.0].y)),
             Trigger::Lands {
                 at: Dest::Hopper(_),
-            } => Some(box_mouth()),
-            Trigger::Empty { hopper } if fed[hopper.0] => Some(box_mouth()),
+            } => Some(trip()),
+            Trigger::Empty { hopper } if fed[hopper.0] => Some(trip()),
             Trigger::Empty { .. } => Some(EMPTY_PIN),
+            Trigger::Wrap { wheel, .. } => Some(drum(wheel.0)),
             _ => None,
         };
-        let to = |effect: Effect| match effect {
-            Effect::Nudge { .. } => Some(DIAL),
-            Effect::Release { hopper } if fed[hopper.0] => Some(box_mouth()),
-            Effect::Release { .. } => Some(GATE),
-            Effect::Pass { .. } => Some(lift_foot()),
-            Effect::Insert { .. } | Effect::Fall { .. } => None,
+        // Where the rod to what this moves ends, and where the next of its
+        // run goes on from.
+        let ends = |trigger: Trigger, effect: Effect| match effect {
+            Effect::Nudge { wheel, .. } if carried(trigger).is_some() => {
+                Some((drum(wheel.0), drum(wheel.0)))
+            }
+            Effect::Nudge { .. } => Some(count_pins(drums)),
+            Effect::Release { hopper } if fed[hopper.0] => Some((trip(), trip())),
+            Effect::Release { .. } => Some((GATE_PIN, GATE_PIN)),
+            Effect::Pass { .. } => Some((pusher(), pusher())),
+            Effect::Fall { .. } => Some((FOOT_PIN, FOOT_PIN)),
+            Effect::Insert { .. } => None,
         };
         let feels_empty = machine
             .linkages
@@ -387,19 +430,24 @@ impl View {
             .any(|k| matches!(k.trigger, Trigger::Empty { hopper } if !fed[hopper.0]));
         let mut rods: Vec<Rod> = Vec::new();
         for (i, linkage) in machine.linkages.iter().enumerate() {
-            let Some(from) = from(linkage.trigger) else {
+            let Some(mut from) = from(linkage.trigger) else {
                 continue;
             };
-            for to in linkage.effects.iter().filter_map(|&e| to(e)) {
-                if to == from {
+            for &effect in &linkage.effects {
+                let Some((to, on)) = ends(linkage.trigger, effect) else {
+                    continue;
+                };
+                let leg = (from, to);
+                from = on;
+                if leg.0 == leg.1 {
                     continue;
                 }
-                match rods.iter_mut().find(|r| r.from == from && r.to == to) {
+                match rods.iter_mut().find(|r| (r.from, r.to) == leg) {
                     Some(rod) if rod.linkages.contains(&i) => {}
                     Some(rod) => rod.linkages.push(i),
                     None => rods.push(Rod {
-                        from,
-                        to,
+                        from: leg.0,
+                        to: leg.1,
                         linkages: vec![i],
                         glow: 0.0,
                     }),
@@ -556,6 +604,7 @@ impl View {
         }
         for c in &mut self.controls {
             fade(&mut c.shake, 0.3);
+            fade(&mut c.back, 0.4);
             match c.kind {
                 Kind::Slot => fade(&mut c.at, 0.18),
                 Kind::Knob => c.at += (c.goal - c.at) * ease(14.0),
@@ -615,8 +664,13 @@ impl View {
                 // All but the last row is cleared when a control is worked.
                 let over = self.in_tray.len().saturating_sub(TRAY_ROW as usize);
                 self.in_tray.drain(..over);
+                // A coin the tube has no room for never goes in: it is
+                // shown coming back when the kernel says it did.
+                let mine = self.queue.iter();
+                let mut mine = mine.take_while(|e| !matches!(e, Event::Input { .. }));
+                let refused = mine.any(|e| matches!(e, Event::Refused { .. }));
                 match self.current.map(|i| &mut self.controls[i]) {
-                    Some(c) if c.kind == Kind::Slot => {
+                    Some(c) if c.kind == Kind::Slot && !refused => {
                         c.at = 1.0;
                         audio.play(Sound::Coin);
                         0.16
@@ -658,6 +712,7 @@ impl View {
             Event::Refused { .. } => {
                 if let Some(i) = self.current {
                     self.controls[i].shake = 1.0;
+                    self.controls[i].back = 1.0;
                 }
                 audio.play(Sound::Blocked);
                 0.25
@@ -789,8 +844,10 @@ impl View {
         self.draw_cabinet(g);
         self.draw_rods(g);
         self.draw_tube(g);
-        for (i, dial) in self.dials.iter().enumerate() {
-            self.draw_dial(g, i, dial);
+        match &self.dials[..] {
+            [] => {}
+            [dial] => self.draw_dial(g, 0, dial),
+            _ => self.draw_counter(g),
         }
         self.draw_pins(g);
         for control in &self.controls {
@@ -855,6 +912,9 @@ impl View {
         g.rrect(px - 22.0, top - 7.0, 44.0, 12.0, 4.0, BRASS_DARK);
         g.rrect(px - 26.0, bottom - 12.0, 52.0, 40.0, 7.0, STEEL_DARK);
         g.rect(px - 20.0, bottom - 6.0, 40.0, 3.0, STEEL);
+        // The arm the gate is opened by.
+        let (ax, ay) = GATE_PIN;
+        g.rect(ax, ay - 2.0, px - 22.0 - ax, 4.0, BRASS_DARK);
         // What feels the globe give nothing: a finger into the pipe.
         if self.feels_empty {
             let (ex, ey) = EMPTY_PIN;
@@ -891,31 +951,47 @@ impl View {
         }
     }
 
-    /// The chute and everything on the way down from it: the slot's funnel,
-    /// the tube and what waits in it, the throat to the tray, and the box of
-    /// any hopper it feeds with the lift back up from it.
+    /// The chute and everything on the way down from it: the neck under the
+    /// slot, the tube and what waits in it, the shaft to the tray, and the
+    /// box of any hopper it feeds with the lift back up from it.
     fn draw_tube(&self, g: &mut Gfx) {
         let Some(tube) = &self.tube else {
             return;
         };
         let (x, bottom) = FOOT;
         let top = tube.top();
-
-        // The lift, behind the rest.
         let fed = (0..self.fed.len()).find(|&h| self.fed[h]);
         let (bx, by, bw, bh) = TILL_BOX;
+
+        // The lift, behind the rest, and what is on its way up it.
         if self.lifts {
-            let (lx, ly) = lift_foot();
-            g.rect(lx - 7.0, top - 18.0, 14.0, ly - top + 18.0, STEEL);
-            g.rect(lx - 4.0, top - 15.0, 8.0, ly - top + 15.0, STEEL_DARK);
-            g.rect(lx - 7.0, top - 18.0, x - lx + 7.0, 14.0, STEEL);
-            g.rect(lx - 4.0, top - 15.0, x - lx + 4.0, 8.0, STEEL_DARK);
-            g.rect(lx - 7.0, ly - 7.0, bx - lx + 9.0, 14.0, STEEL);
+            let way = lift_way(top);
+            for (pipe, bore) in [(14.0, STEEL), (8.0, STEEL_DARK)] {
+                for leg in way.windows(2) {
+                    g.line(leg[0], leg[1], pipe, bore);
+                }
+                for &(ex, ey) in &way[1..way.len() - 1] {
+                    g.rect(ex - pipe / 2.0, ey - pipe / 2.0, pipe, pipe, bore);
+                }
+            }
+            for &t in &self.lifting {
+                let (cx, cy) = along(&way, t);
+                coin(g, cx, cy, 6.5);
+            }
         }
 
-        // The funnel from the slot to the mouth.
+        // The neck from the slot to the mouth.
         for c in self.controls.iter().filter(|c| c.kind == Kind::Slot) {
             g.line((c.x, c.y + SLOT_HALF - 4.0), (x, top - 4.0), 12.0, STEEL);
+        }
+
+        // The shaft from the foot to the tray, and the way aside to the box.
+        let floor = WINDOW.1 + WINDOW.3;
+        for (half, colour) in [(SHAFT_HALF + 3.0, STEEL_DARK), (SHAFT_HALF - 1.0, GLASS)] {
+            g.rect(x - half, bottom, 2.0 * half, floor - bottom, colour);
+            if fed.is_some() {
+                g.line(FORK, box_mouth(), 2.0 * half, colour);
+            }
         }
 
         g.rrect(
@@ -934,40 +1010,80 @@ impl View {
             let y = bottom - TUBE_PITCH * (i as f32 + 0.5) - held.above;
             coin(g, x, y, CHIP_R);
         }
-        g.text(x + 22.0, top + 2.0, 1.5, HINT, tube.name);
-
-        // The throat to the tray.
-        let (from, to) = THROAT;
-        g.line(from, to, 26.0, STEEL_DARK);
-        g.line(from, to, 18.0, GLASS);
+        let (nx, ny) = tube_name();
+        g.text(nx, ny, 1.5, HINT, tube.name);
 
         if let Some(h) = fed {
             let centre = bx + bw / 2.0;
+            // What pushes a token out of the box and into the lift.
+            if self.lifts {
+                let (px, py) = pusher();
+                g.rect(bx + bw - 2.0, py - 3.0, px - bx - bw + 2.0, 6.0, STEEL);
+            }
             g.rrect(bx, by, bw, bh, 6.0, STEEL_DARK);
             g.rect(bx + 6.0, by + 5.0, bw - 12.0, 3.0, STEEL);
             g.text_centred(centre, by + 11.0, 1.5, HINT, self.hoppers[h]);
             let held = self.in_globe[h].to_string();
             g.text_centred(centre, by + 24.0, 2.0, CREAM, &held);
         }
-        let foot = tube.foot();
-        let mouth = box_mouth();
+        let way = [tube.foot(), FORK, box_mouth()];
         for &t in &self.keeping {
-            let ease = t * t * (3.0 - 2.0 * t);
-            let cx = foot.0 + (mouth.0 - foot.0) * ease;
-            let cy = foot.1 + (mouth.1 - foot.1) * ease;
+            let (cx, cy) = along(&way, t * t * (3.0 - 2.0 * t));
             coin(g, cx, cy, CHIP_R * (1.0 - 0.3 * t));
         }
-        // Up the lift, then across to the mouth.
-        let (lx, ly) = lift_foot();
-        let (rise, across) = (ly - (top - 11.0), x - lx);
-        for &t in &self.lifting {
-            let gone = t * (rise + across);
-            let (cx, cy) = if gone < rise {
-                (lx, ly - gone)
-            } else {
-                (lx + gone - rise, top - 11.0)
-            };
-            coin(g, cx, cy, 6.5);
+    }
+
+    /// Wheels that carry, as the drums of one counter behind a case: the
+    /// highest place on the left, and a window on each drum's figure.
+    fn draw_counter(&self, g: &mut Gfx) {
+        let (cx, cy) = DIAL;
+        let drums = self.dials.len();
+        let half = case_half_width(drums);
+        let (inn, out) = count_pins(drums);
+        g.rect(inn.0, inn.1 - 2.0, cx - inn.0, 4.0, BRASS_DARK);
+        g.rect(cx, out.1 - 2.0, out.0 - cx, 4.0, BRASS_DARK);
+        for wheel in 0..drums {
+            let (x, y) = drum_pin(drums, wheel);
+            g.rect(x - 1.5, y, 3.0, cy - y, BRASS_DARK);
+        }
+        let name = self.dials[0].name;
+        g.text_centred(cx, cy - CASE_HALF - 28.0, 1.5, CREAM, name);
+        g.rrect(
+            cx - half,
+            cy - CASE_HALF,
+            2.0 * half,
+            2.0 * CASE_HALF,
+            7.0,
+            BRASS_DARK,
+        );
+        let inner = CASE_HALF - 3.0;
+        g.rrect(
+            cx - half + 3.0,
+            cy - inner,
+            2.0 * half - 6.0,
+            2.0 * inner,
+            5.0,
+            STEEL_DARK,
+        );
+        for (wheel, dial) in self.dials.iter().enumerate() {
+            let (x, _) = drum_pin(drums, wheel);
+            g.rect(x - 13.0, cy - 13.0, 26.0, 26.0, WHEEL);
+            // A drum comes round as a matter of course: it is only lit.
+            if dial.glow > 0.0 {
+                g.rect(x - 13.0, cy - 13.0, 26.0, 26.0, alpha(ROD_LIT, dial.glow));
+            }
+            // The figure coming into the window and the one leaving it.
+            let under = dial.at.floor();
+            for figure in [under, under + 1.0] {
+                let off = (figure - dial.at) * FIGURE_PITCH;
+                let shown = figure.rem_euclid(dial.size as f32) as u32;
+                let ink = alpha(INK, 1.0 - off.abs() / FIGURE_PITCH);
+                g.text_centred(x, cy + off - 7.0, 2.0, ink, &shown.to_string());
+            }
+            // The case hides all of a drum but what is at its window.
+            for y in [cy - inner, cy + 13.0] {
+                g.rect(x - 13.0, y, 26.0, inner - 13.0, STEEL_DARK);
+            }
         }
     }
 
@@ -1042,6 +1158,13 @@ impl View {
                     g.circle(x, coin_y, 12.0, alpha(BRASS_DARK, 1.0 - t * t));
                     g.circle(x, coin_y, 9.0, alpha(BRASS, 1.0 - t * t));
                 }
+                // One the tube had no room for: down to the slot and back.
+                if c.back > 0.0 {
+                    let t = 1.0 - c.back;
+                    let coin_y = y - half - 30.0 + (t * TAU / 2.0).sin() * 24.0;
+                    g.circle(x, coin_y, 12.0, alpha(BRASS_DARK, 1.0 - t * t));
+                    g.circle(x, coin_y, 9.0, alpha(BRASS, 1.0 - t * t));
+                }
             }
             Kind::Knob => {
                 let (x, r) = (c.x, KNOB_R);
@@ -1091,8 +1214,10 @@ impl View {
         for (k, &(t, tok, (cx, cy))) in self.falling.iter().enumerate() {
             let n = (self.in_tray.len() + k) as u32;
             let (tx, ty, r) = Self::tray_slot(n);
-            let drop = (t * 1.5).min(1.0);
-            let bx = cx + (tx - cx) * t;
+            // Straight down to the tray, and then along it.
+            let drop = (t / 0.6).min(1.0);
+            let slide = ((t - 0.6) / 0.4).max(0.0);
+            let bx = cx + (tx - cx) * slide * (2.0 - slide);
             let by = cy + (ty - cy) * drop * drop;
             draw(g, tok, bx, by, r);
         }
@@ -1140,14 +1265,83 @@ impl View {
     }
 }
 
-/// Where a token goes into the box, and comes out of it.
+/// Where a token goes into the box.
 fn box_mouth() -> (f32, f32) {
-    (TILL_BOX.0 + TILL_BOX.2 / 2.0, TILL_BOX.1)
+    (TILL_BOX.0 + 20.0, TILL_BOX.1)
 }
 
-/// Where the lift takes a token from the box.
-fn lift_foot() -> (f32, f32) {
-    (LIFT_X, TILL_BOX.1 + TILL_BOX.3 / 2.0)
+/// What a token strikes as it lands in the box: where the rods it works
+/// start from.
+fn trip() -> (f32, f32) {
+    (TILL_BOX.0 + TILL_BOX.2 - 6.0, TILL_BOX.1)
+}
+
+/// Where the rod that has the box pass a token to the lift takes hold.
+fn pusher() -> (f32, f32) {
+    let (x, y, w, h) = TILL_BOX;
+    (x + w + 12.0, y + h / 2.0)
+}
+
+/// The way a token goes from the box to the mouth of a tube whose top is at
+/// `top`: under the shaft, up the lift, and across.
+fn lift_way(top: f32) -> [(f32, f32); 4] {
+    let foot = TILL_BOX.1 + TILL_BOX.3 / 2.0;
+    let head = top - 11.0;
+    [
+        (TILL_BOX.0, foot),
+        (LIFT_X, foot),
+        (LIFT_X, head),
+        (FOOT.0, head),
+    ]
+}
+
+/// Where the tube's name is written: under the rods to its foot.
+fn tube_name() -> (f32, f32) {
+    (FOOT.0 + SHAFT_HALF + 8.0, FOOT.1 + 28.0)
+}
+
+/// Half the width of the case of a counter of this many drums.
+fn case_half_width(drums: usize) -> f32 {
+    drums as f32 * DRUM_PITCH / 2.0 + 7.0
+}
+
+/// The pin over this wheel's drum, in a counter of this many: what its
+/// carry turns on. The lowest place is on the right.
+fn drum_pin(drums: usize, wheel: usize) -> (f32, f32) {
+    let place = (drums - 1) as f32 / 2.0 - wheel as f32;
+    (DIAL.0 + place * DRUM_PITCH, DIAL.1 - CASE_HALF - LUG)
+}
+
+/// Where the rod that sends the bookkeeping on ends, and where a run of
+/// rods goes on from it. A lone wheel has both at its middle; a counter has
+/// a pin at each end of its case.
+fn count_pins(drums: usize) -> ((f32, f32), (f32, f32)) {
+    if drums < 2 {
+        return (DIAL, DIAL);
+    }
+    let reach = case_half_width(drums) + LUG;
+    (
+        (DIAL.0 - reach, DIAL.1 + 12.0),
+        (DIAL.0 + reach, DIAL.1 - 12.0),
+    )
+}
+
+/// The point this far, from 0 to 1, along a way of straight legs.
+fn along(way: &[(f32, f32)], t: f32) -> (f32, f32) {
+    let length = |leg: &[(f32, f32)]| (leg[1].0 - leg[0].0).hypot(leg[1].1 - leg[0].1);
+    let mut left = t.clamp(0.0, 1.0) * way.windows(2).map(length).sum::<f32>();
+    for leg in way.windows(2) {
+        let here = length(leg);
+        if left <= here && here > 0.0 {
+            let part = left / here;
+            return (
+                leg[0].0 + (leg[1].0 - leg[0].0) * part,
+                leg[0].1 + (leg[1].1 - leg[0].1) * part,
+            );
+        }
+        left -= here;
+    }
+    way[way.len() - 1]
 }
 
 /// The colour of a token: which hopper it is from, and how many that hopper
@@ -1190,16 +1384,16 @@ fn sheet_hit(x: f32, y: f32) -> Option<Action> {
 fn sheet(level: &Level) -> Sheet<'_> {
     let claims = level.orders.iter().filter(|o| o.goal.is_claim()).count();
     let brief = |goal: &Goal| match *goal {
-        Goal::Read { wheel, .. } => {
-            let wheel = level.machine.wheels[wheel.0].name;
+        Goal::Read { ref wheels, .. } => {
+            let wheel = level.machine.wheels[wheels[0].0].name;
             format!("SET THE {wheel}, WHICH NO CONTROL IS MEANT TO. LEAVE IT READING:")
         }
         Goal::Round { wheel } => {
             let wheel = level.machine.wheels[wheel.0].name;
             format!("COUNT WITH IT. SEND THE {wheel} ON FROM ITS LAST FIGURE:")
         }
-        Goal::Always { wheel, .. } => {
-            let wheel = level.machine.wheels[wheel.0].name;
+        Goal::Always { ref wheels, .. } => {
+            let wheel = level.machine.wheels[wheels[0].0].name;
             format!(
                 "PROGRAM IT. ONE TAPE, WORKED FROM EVERY START BELOW AT ONCE, TO LEAVE THE {wheel} SO FROM ALL OF THEM. PICK A START, OR PRESS {WATCH_KEY}, TO WATCH IT FROM THERE:"
             )
@@ -1280,7 +1474,7 @@ mod tests {
     use super::*;
     use wm_kernel::gumball2 as second;
     use wm_kernel::gumball3 as third;
-    use wm_kernel::levels;
+    use wm_kernel::{levels, WheelId};
 
     fn views() -> Vec<View> {
         levels().iter().map(View::new).collect()
@@ -1340,15 +1534,30 @@ mod tests {
         }
     }
 
-    /// The view has one dial, one chute with one box under it, one slot, a
-    /// knob and a lever. A machine that needs more than that fails here
-    /// rather than on the stage.
+    /// The view has one dial or one counter of two drums, one chute with
+    /// one box beside its shaft, one slot, a knob and a lever. A machine
+    /// that needs more than that fails here rather than on the stage.
     #[test]
     fn every_machine_fits_the_cabinet() {
         for (view, level) in views().iter().zip(levels()) {
             let t = level.title;
             let m = &level.machine;
-            assert!(view.dials.len() <= 1, "{t}: one dial");
+            // Wheels are one counter, each carrying to the next, and a
+            // counter's drums have no room for a pawl.
+            assert!(view.dials.len() <= 2, "{t}: two drums");
+            for wheel in 1..view.dials.len() {
+                let round = Trigger::Wrap {
+                    wheel: WheelId(wheel - 1),
+                    dir: Dir::Forward,
+                };
+                let carries = |k: &wm_kernel::Linkage| {
+                    let on =
+                        |e: &Effect| matches!(*e, Effect::Nudge { wheel: w, .. } if w.0 == wheel);
+                    k.trigger == round && k.effects.iter().any(on)
+                };
+                assert!(m.linkages.iter().any(carries), "{t}: no carry to {wheel}");
+                assert!(view.pawls.is_empty(), "{t}: a pawl on a drum");
+            }
             assert!(m.chutes.len() <= 1, "{t}: one chute");
             assert!(m.kinds.len() <= 1, "{t}: one kind of token");
             assert!(
@@ -1362,9 +1571,8 @@ mod tests {
                 // The mouth, and the lift's elbow over it, clear the slot.
                 assert!(tube.top() >= MOUTH_Y, "{t}: the chute holds too much");
                 assert!(tube.top() - 18.0 >= SLOT.1 + SLOT_HALF);
-                let name = FOOT.0 + 22.0 + Gfx::text_width(tube.name, 1.5);
-                let left = DIAL.0 - DIAL_R - PAWL_REACH;
-                assert!(name <= left, "{t}: {} runs into the dial", tube.name);
+                let name = tube_name().0 + Gfx::text_width(tube.name, 1.5);
+                assert!(name <= LEVER.0 - 22.0, "{t}: {} is too long", tube.name);
             }
             for h in (0..m.hoppers.len()).filter(|&h| view.fed[h]) {
                 let name = Gfx::text_width(m.hoppers[h].name, 1.5);
@@ -1375,32 +1583,42 @@ mod tests {
 
     #[test]
     fn the_works_stay_inside_the_window_and_clear_of_each_other() {
-        assert!(TILL_BOX.1 >= FOOT.1 + 6.0);
-        assert!(inside(lift_foot(), WINDOW, 7.0));
+        // The coin's way: the slot, the shaft under it down to the tray,
+        // the box to one side of the shaft and the lift to the other.
+        assert!(inside(SLOT, WINDOW, SLOT_HALF));
+        assert!(FORK.1 >= FOOT.1 + 2.0 * CHIP_R && FOOT.0 - SHAFT_HALF >= TRAY.0);
         let (bx, by, bw, bh) = TILL_BOX;
         assert!(inside((bx, by), WINDOW, 0.0) && inside((bx + bw, by + bh), WINDOW, 0.0));
-        // The box is to one side of the way down and the throat to the other.
-        assert!(bx + bw <= FOOT.0 && THROAT.0 .0 - 13.0 >= FOOT.0);
-        assert!(inside(SLOT, WINDOW, SLOT_HALF));
+        assert!(bx >= FOOT.0 + SHAFT_HALF + 3.0 && by >= FORK.1 + 2.0 * CHIP_R);
+        assert!(LIFT_X + 7.0 <= FOOT.0 - SHAFT_HALF - 3.0);
+        assert!(lift_way(MOUTH_Y).iter().all(|&p| inside(p, WINDOW, 7.0)));
+        assert!(box_mouth().0 + CHIP_R < trip().0 && trip().0 < bx + bw);
 
-        let pipe = (GATE.0 - PIPE_HALF - 3.0, GATE.0 + PIPE_HALF + 3.0);
-        let reach = DIAL_R + PAWL_REACH + 5.0;
-        let (cx, cy) = DIAL;
-        assert!(inside(DIAL, WINDOW, reach));
-        // Its name is over it, inside the window too.
-        assert!(cy - DIAL_R - 30.0 >= WINDOW.1 + 4.0);
-        assert!(cx + reach <= pipe.0 && cx - reach >= FOOT.0 + 16.0);
-        assert!((cx - KNOB.0).hypot(cy - KNOB.1) >= reach + KNOB_R + 12.0);
-        assert!((cx - LEVER.0).abs() >= reach + 22.0);
-        assert!(inside(KNOB, WINDOW, KNOB_R + 3.0) && KNOB.0 - KNOB_R - 12.0 >= pipe.1);
-        assert!(inside(LEVER, WINDOW, 46.0) && LEVER.0 - 22.0 >= pipe.1);
+        // The controls stand between the coin's way and the bookkeeping,
+        // one over the other, each with a clear run to the tube's foot.
+        assert!(inside(KNOB, WINDOW, KNOB_R + 3.0) && inside(LEVER, WINDOW, 46.0));
         assert!(LEVER.1 - 46.0 >= KNOB.1 + KNOB_R + 24.0);
+        assert!(KNOB.0 - KNOB_R - 12.0 >= SLOT.0 + SLOT_HALF + 4.0);
+        assert!(LEVER.0 - 22.0 >= bx + bw && LEVER.1 + 50.0 <= by);
+
+        // The bookkeeping, whichever way it is drawn, is between the
+        // controls and the globe's pipe, and over the rod from the feeler.
+        let pipe = (GATE.0 - PIPE_HALF - 3.0, GATE.0 + PIPE_HALF + 3.0);
+        let wide = (DIAL_R + PAWL_REACH + 5.0).max(case_half_width(2) + LUG + 4.0);
+        let tall = (DIAL_R + PAWL_REACH + 5.0).max(CASE_HALF + LUG + 4.0);
+        let (cx, cy) = DIAL;
+        assert!(cx + wide <= pipe.0 && cx - wide >= LEVER.0 + 22.0);
+        assert!(cy + tall <= EMPTY_PIN.1 - 4.0 && EMPTY_PIN.1 == pusher().1);
+        // Its name is over it, clear of the knob.
+        assert!(cy - DIAL_R.max(CASE_HALF) - 30.0 >= KNOB.1 + KNOB_R + 24.0);
+        assert!(inside(EMPTY_PIN, WINDOW, 4.0) && EMPTY_PIN.1 <= DOOR.1 - 16.0);
+        assert!(inside(GATE_PIN, WINDOW, 4.0));
     }
 
     #[test]
     fn every_linkage_that_moves_something_has_a_rod() {
         for (view, level) in views().iter().zip(levels()) {
-            let falls = |e: &Effect| matches!(e, Effect::Fall { .. } | Effect::Insert { .. });
+            let falls = |e: &Effect| matches!(e, Effect::Insert { .. });
             for (i, linkage) in level.machine.linkages.iter().enumerate() {
                 let moves = linkage.effects.iter().filter(|e| !falls(e)).count();
                 let rods = view.rods.iter().filter(|r| r.linkages.contains(&i)).count();
@@ -1411,10 +1629,26 @@ mod tests {
                 assert!(inside(rod.from, WINDOW, 4.0) && inside(rod.to, WINDOW, 4.0));
                 assert!(rod.from != rod.to);
             }
-            // No two rods lie along each other from the same pin.
+            // No rod crosses another. Two may meet at a pin.
+            let side = |(ax, ay): (f32, f32), (bx, by): (f32, f32), (px, py): (f32, f32)| {
+                (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+            };
             for (i, a) in view.rods.iter().enumerate() {
                 for b in &view.rods[..i] {
                     assert!((a.from, a.to) != (b.from, b.to));
+                    let apart = side(a.from, a.to, b.from) * side(a.from, a.to, b.to) >= 0.0
+                        || side(b.from, b.to, a.from) * side(b.from, b.to, a.to) >= 0.0;
+                    assert!(apart, "{}: rods cross", level.title);
+                }
+            }
+            // And none runs behind a control that is not its own.
+            for c in &view.controls {
+                let mine = |r: &&Rod| r.from != (c.x, c.y);
+                for rod in view.rods.iter().filter(mine) {
+                    for step in 0..=40 {
+                        let (x, y) = along(&[rod.from, rod.to], step as f32 / 40.0);
+                        assert!(!c.hit(x, y), "{}: a rod behind {}", level.title, c.name);
+                    }
                 }
             }
         }
@@ -1426,14 +1660,14 @@ mod tests {
         let session = Session::new(level.clone());
         let mut view = View::new(&level);
         let audio = Audio::default();
-        // The globe giving nothing: the rod from its feeler to the lift.
+        // The globe giving nothing: the rod from its feeler to the box.
         let sold_out = |k: &wm_kernel::Linkage| matches!(k.trigger, Trigger::Empty { .. });
         let linkages = &level.machine.linkages;
         let linkage = linkages.iter().position(sold_out).expect("a linkage");
         assert_eq!(view.play(Event::Worked { linkage }, &audio), 0.0);
         let lit: Vec<&Rod> = view.rods.iter().filter(|r| r.glow > 0.0).collect();
         assert_eq!(lit.len(), 1);
-        assert_eq!((lit[0].from, lit[0].to), (EMPTY_PIN, lift_foot()));
+        assert_eq!((lit[0].from, lit[0].to), (EMPTY_PIN, pusher()));
         for _ in 0..60 {
             view.update(1.0 / 60.0, &audio, &session);
         }
@@ -1519,23 +1753,80 @@ mod tests {
     }
 
     /// No. 2 and No. 3 are the same cabinet: a slot over an escrow that
-    /// holds one coin, a box with a lift back up from it, one dial, and a
-    /// feeler in the globe's pipe with a rod to the lift.
+    /// holds one coin, a box with a lift back up from it, and a feeler in
+    /// the globe's pipe with a rod to the box. The knob and the lever each
+    /// have a rod to the escrow's foot, and a coin landing in the box works
+    /// a run of two: to the bookkeeping, and on from it to the globe's gate.
     #[test]
-    fn the_counting_vendors_have_a_feeler_in_the_pipe_and_a_rod_to_the_lift() {
+    fn the_counting_vendors_are_wired_as_their_tables_say() {
         for level in [second::level(), third::level()] {
             let view = View::new(&level);
-            assert_eq!((view.dials.len(), view.fed.clone()), (1, vec![false, true]));
+            let t = level.title;
+            let wheels = level.machine.wheels.len();
+            assert_eq!(
+                (view.dials.len(), view.fed.clone()),
+                (wheels, vec![false, true])
+            );
             assert!(view.lifts && view.feels_empty);
-            let rod = |r: &&Rod| (r.from, r.to) == (EMPTY_PIN, lift_foot());
-            let rods: Vec<&Rod> = view.rods.iter().filter(rod).collect();
-            assert_eq!(rods.len(), 1, "{}", level.title);
-            assert!(inside(EMPTY_PIN, WINDOW, 4.0));
+            let rods = |from, to| {
+                let rod = |r: &&Rod| (r.from, r.to) == (from, to);
+                view.rods.iter().filter(rod).count()
+            };
+            assert_eq!(rods(EMPTY_PIN, pusher()), 1, "{t}");
+            assert_eq!(rods(KNOB, FOOT_PIN), 1, "{t}");
+            assert_eq!(rods(LEVER, FOOT_PIN), 1, "{t}");
+            let (inn, out) = count_pins(wheels);
+            assert_eq!((rods(trip(), inn), rods(out, GATE_PIN)), (1, 1), "{t}");
             // The safeguard is the only pawl either has.
             let pawls: Vec<u8> = view.pawls.iter().map(|p| p.notch.at).collect();
             let safeguard = level.title.ends_with("3");
             assert_eq!(pawls, if safeguard { vec![0] } else { vec![] });
         }
+    }
+
+    /// No. 2's TAKINGS is two drums, the tens on the left, and the carry is
+    /// a rod from the one to the other that lights when the first comes
+    /// round.
+    #[test]
+    fn the_carry_is_a_rod_from_one_drum_to_the_next() {
+        let (mut view, mut session) = played_on(second::level(), 0, "C");
+        let audio = Audio::default();
+        let (ones, tens) = (drum_pin(2, 0), drum_pin(2, 1));
+        assert!(tens.0 < ones.0);
+        let carry = |view: &View| {
+            let rod = |r: &&Rod| (r.from, r.to) == (ones, tens);
+            view.rods.iter().find(rod).expect("a carry").glow
+        };
+        assert_eq!(carry(&view), 0.0);
+        // From 89 the knob brings the first drum round.
+        view.enqueue(session.press(second::KNOB));
+        let mut lit = false;
+        for _ in 0..900 {
+            view.update(1.0 / 60.0, &audio, &session);
+            lit |= carry(&view) > 0.0;
+        }
+        assert!(lit && view.settled());
+        assert_eq!((view.dials[0].goal, view.dials[1].goal), (10.0, 9.0));
+    }
+
+    /// A coin put in while one waits never goes in: it is shown coming
+    /// straight back, and the escrow holds what it held.
+    #[test]
+    fn a_second_coin_comes_straight_back_out_of_the_slot() {
+        let (mut view, mut session) = played_on(second::level(), 0, "C");
+        let audio = Audio::default();
+        let slot = view.controls.iter().position(|c| c.kind == Kind::Slot);
+        let slot = slot.expect("a slot");
+        view.enqueue(session.press(second::COIN));
+        let (mut back, mut went_in) = (false, false);
+        for _ in 0..900 {
+            view.update(1.0 / 60.0, &audio, &session);
+            back |= view.controls[slot].back > 0.0;
+            went_in |= view.controls[slot].at > 0.0;
+        }
+        assert!(back && !went_in && view.settled());
+        assert_eq!(view.tube.as_ref().map(|t| t.holds.len()), Some(1));
+        assert!(view.in_tray.is_empty());
     }
 
     /// From whichever start it is looked at, what is shown once the tape has
@@ -1549,6 +1840,7 @@ mod tests {
             "CKCKKKKL",
             "CKCKKKKKKCKKK",
             "KLCCKKKKKKKKKKK",
+            "CKCKKKKKKKKKKKL",
         ];
         for level in [second::level(), third::level()] {
             for start in 0..level.begins() {
@@ -1562,8 +1854,10 @@ mod tests {
                     for (h, hopper) in m.hoppers.iter().enumerate() {
                         assert_eq!(view.in_globe[h], hopper.count, "{at}: {}", hopper.name);
                     }
-                    let shown = view.dials[0].goal.rem_euclid(m.wheels[0].size as f32);
-                    assert_eq!(shown, m.wheels[0].pos as f32, "{at}");
+                    for (dial, wheel) in view.dials.iter().zip(&m.wheels) {
+                        let shown = dial.goal.rem_euclid(wheel.size as f32);
+                        assert_eq!(shown, wheel.pos as f32, "{at}");
+                    }
                     assert_eq!(view.verdicts, session.verdicts(), "{at}");
                     let cases: Vec<_> = (0..view.cases.len()).map(|i| session.cases(i)).collect();
                     assert_eq!(view.cases, cases, "{at}");

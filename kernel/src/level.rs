@@ -3,8 +3,8 @@
 //! what each part is meant to do, and a guarantee it is meant to uphold. Every
 //! part does what is said of it. The first orders are the guarantee, and it
 //! does not hold: each can be broken. The rest are things to make the machine
-//! do: a wheel to leave at a reading or to bring round, or one tape that
-//! leaves it there wherever it began. A session is one sitting at it.
+//! do: a reading to leave its bookkeeping at, a wheel to bring round, or one
+//! tape that leaves the reading wherever it began. A session is one sitting at it.
 
 use crate::machine::{Dest, Dir, Event, HopperId, InputId, Machine, WheelId};
 
@@ -18,6 +18,8 @@ pub struct Tally {
     reads: Vec<u8>,
     /// For each hopper, how many more tokens it holds than it did.
     gained: Vec<i64>,
+    /// How many tokens each hopper holds.
+    holds: Vec<u32>,
 }
 
 impl Tally {
@@ -27,22 +29,32 @@ impl Tally {
             dropped: vec![0; machine.hoppers.len()],
             reads: machine.wheels.iter().map(|w| w.pos).collect(),
             gained: vec![0; machine.hoppers.len()],
+            holds: machine.hoppers.iter().map(|h| h.count).collect(),
         }
     }
 
     fn note(&mut self, events: &[Event]) {
         for event in events {
             match *event {
-                Event::Drop { hopper, .. } => {
+                Event::Drop { hopper, remaining } => {
                     self.dropped[hopper.0] += 1;
                     self.gained[hopper.0] -= 1;
+                    self.holds[hopper.0] = remaining;
                 }
                 Event::Click { wheel, to, .. } => self.reads[wheel.0] = to,
                 Event::Fall {
                     to: Dest::Hopper(hopper),
                     ..
-                } => self.gained[hopper.0] += 1,
-                Event::Pass { hopper, .. } => self.gained[hopper.0] -= 1,
+                } => {
+                    self.gained[hopper.0] += 1;
+                    self.holds[hopper.0] += 1;
+                }
+                Event::Pass {
+                    hopper, remaining, ..
+                } => {
+                    self.gained[hopper.0] -= 1;
+                    self.holds[hopper.0] = remaining;
+                }
                 _ => {}
             }
         }
@@ -58,6 +70,18 @@ impl Tally {
         self.reads[wheel.0]
     }
 
+    /// What these wheels read, taken together as the figures of one number,
+    /// the highest place first.
+    pub fn reading(&self, wheels: &[WheelId]) -> u32 {
+        let figure = |number, wheel: &WheelId| number * 10 + u32::from(self.reads(*wheel));
+        wheels.iter().fold(0, figure)
+    }
+
+    /// How many tokens this hopper holds.
+    pub fn holds(&self, hopper: HopperId) -> u32 {
+        self.holds[hopper.0]
+    }
+
     /// How many more tokens this hopper holds than it did when fresh. Less
     /// than nothing when it has given more than it got.
     pub fn gained(&self, hopper: HopperId) -> i64 {
@@ -67,14 +91,18 @@ impl Tally {
 
 /// What an order asks for. An `Audit` and an `Earned` are things the manual
 /// says cannot be done. The rest are things to make the machine do, and are
-/// asked of a wheel that is the machine's own bookkeeping, which no control
-/// is meant to set. They reckon no money: what the wheel reads is all that is
-/// asked.
+/// asked of the machine's own bookkeeping, which no control is meant to set:
+/// a wheel, or several that are read together as the figures of one number,
+/// the highest place first. They reckon no money: what is read there is all
+/// that is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Goal {
-    /// The manual says `wheel` reads how many tokens `hopper` has gained
-    /// since the machine was built. Have it read anything else.
-    Audit { wheel: WheelId, hopper: HopperId },
+    /// The manual says `wheels` read how many tokens `hopper` holds. Have
+    /// them read anything else.
+    Audit {
+        wheels: Vec<WheelId>,
+        hopper: HopperId,
+    },
     /// The manual says `till` keeps `each` tokens for every one out of
     /// `sold`, and no more. Have it keep more.
     Earned {
@@ -82,13 +110,15 @@ pub enum Goal {
         sold: HopperId,
         each: u32,
     },
-    /// Leave `wheel` resting at `at`.
-    Read { wheel: WheelId, at: u8 },
+    /// Leave `wheels` reading `at`.
+    Read { wheels: Vec<WheelId>, at: u32 },
     /// Bring `wheel` forward past its last figure and round to its first.
+    /// Of several read together it is the highest place: that one comes
+    /// round when the whole number does.
     Round { wheel: WheelId },
-    /// Leave `wheel` resting at `at` by one tape, from every start the level
+    /// Leave `wheels` reading `at` by one tape, from every start the level
     /// has.
-    Always { wheel: WheelId, at: u8 },
+    Always { wheels: Vec<WheelId>, at: u32 },
 }
 
 impl Goal {
@@ -103,11 +133,11 @@ impl Goal {
         matches!(self, Goal::Always { .. })
     }
 
-    /// For a goal that is a reading to leave a wheel at: whether the machine
-    /// this tally is of has been left so.
+    /// For a goal that is a reading to be left: whether the machine this
+    /// tally is of has been left so.
     fn left(&self, tally: &Tally) -> bool {
-        match *self {
-            Goal::Read { wheel, at } | Goal::Always { wheel, at } => tally.reads(wheel) == at,
+        match self {
+            Goal::Read { wheels, at } | Goal::Always { wheels, at } => tally.reading(wheels) == *at,
             _ => false,
         }
     }
@@ -119,9 +149,7 @@ impl Goal {
     fn done(&self, events: &[Event], all: &[Tally]) -> bool {
         let tally = &all[0];
         match self {
-            Goal::Audit { wheel, hopper } => {
-                i64::from(tally.reads(*wheel)) != tally.gained(*hopper)
-            }
+            Goal::Audit { wheels, hopper } => tally.reading(wheels) != tally.holds(*hopper),
             Goal::Earned { till, sold, each } => {
                 let due = i64::from(tally.dropped(*sold)) * i64::from(*each);
                 tally.gained(*till) > due
