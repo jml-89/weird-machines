@@ -1392,6 +1392,10 @@ fn sheet(level: &Level) -> Sheet<'_> {
             let wheel = level.machine.wheels[wheel.0].name;
             format!("COUNT WITH IT. SEND THE {wheel} ON FROM ITS LAST FIGURE:")
         }
+        Goal::Run { wheel, .. } => {
+            let wheel = level.machine.wheels[wheel.0].name;
+            format!("LET IT RUN. WORK ONE CONTROL ONCE, AND HAVE THAT SEND THE {wheel} ON:")
+        }
         Goal::Always { ref wheels, .. } => {
             let wheel = level.machine.wheels[wheels[0].0].name;
             format!(
@@ -1474,6 +1478,7 @@ mod tests {
     use super::*;
     use wm_kernel::gumball2 as second;
     use wm_kernel::gumball3 as third;
+    use wm_kernel::gumball4 as fourth;
     use wm_kernel::{levels, WheelId};
 
     fn views() -> Vec<View> {
@@ -1752,14 +1757,15 @@ mod tests {
         assert_eq!(view.key("k"), Some(Action::Input(third::KNOB)));
     }
 
-    /// No. 2 and No. 3 are the same cabinet: a slot over an escrow that
-    /// holds one coin, a box with a lift back up from it, and a feeler in
-    /// the globe's pipe with a rod to the box. The knob and the lever each
-    /// have a rod to the escrow's foot, and a coin landing in the box works
-    /// a run of two: to the bookkeeping, and on from it to the globe's gate.
+    /// The counting vendors are the same cabinet: a slot over an escrow, a
+    /// box with a lift back up from it, and a feeler in the globe's pipe
+    /// with a rod to the box. The knob and the lever each have a rod to the
+    /// escrow's foot, and a coin landing in the box works a run of two: to
+    /// the bookkeeping, and on from it to the globe's gate. On No. 4 it
+    /// works one more, back to the escrow's foot, for the next coin.
     #[test]
     fn the_counting_vendors_are_wired_as_their_tables_say() {
-        for level in [second::level(), third::level()] {
+        for level in [second::level(), third::level(), fourth::level()] {
             let view = View::new(&level);
             let t = level.title;
             let wheels = level.machine.wheels.len();
@@ -1777,9 +1783,13 @@ mod tests {
             assert_eq!(rods(LEVER, FOOT_PIN), 1, "{t}");
             let (inn, out) = count_pins(wheels);
             assert_eq!((rods(trip(), inn), rods(out, GATE_PIN)), (1, 1), "{t}");
-            // The safeguard is the only pawl either has.
+            let next = level.title.ends_with("4");
+            assert_eq!(rods(trip(), FOOT_PIN), usize::from(next), "{t}");
+            let room = view.tube.as_ref().map(|tube| tube.room);
+            assert_eq!(room, Some(if next { fourth::ROOM } else { 1 }), "{t}");
+            // The safeguard is the only pawl any of them has.
             let pawls: Vec<u8> = view.pawls.iter().map(|p| p.notch.at).collect();
-            let safeguard = level.title.ends_with("3");
+            let safeguard = !level.title.ends_with("2");
             assert_eq!(pawls, if safeguard { vec![0] } else { vec![] });
         }
     }
@@ -1841,8 +1851,10 @@ mod tests {
             "CKCKKKKKKCKKK",
             "KLCCKKKKKKKKKKK",
             "CKCKKKKKKKKKKKL",
+            "CCKCKKK",
+            "CCCKLCCKCCKLL",
         ];
-        for level in [second::level(), third::level()] {
+        for level in [second::level(), third::level(), fourth::level()] {
             for start in 0..level.begins() {
                 for tape in tapes {
                     let (view, session) = played_on(level.clone(), start, tape);
@@ -1866,6 +1878,8 @@ mod tests {
         }
         let (view, _) = played_on(third::level(), 4, "CKCKKKKKKCKKK");
         assert_eq!(view.cases[2], [true; 6]);
+        let (view, _) = played_on(fourth::level(), 4, "CCKCKKK");
+        assert_eq!(view.cases[3], [true; 6]);
     }
 
     /// A knob that lets a coin fall is seen to turn, and one that finds the
@@ -1905,6 +1919,43 @@ mod tests {
         assert_eq!((sheet.claims.len(), sheet.tasks.len()), (2, 1));
         assert_eq!(sheet.tasks[0].cases, ["0", "1", "2", "3", "4", "5"]);
         assert!(sheet.tasks[0].brief.contains(" F,"));
+        // No. 4 has a run to make before its program.
+        let level = fourth::level();
+        let sheet = super::sheet(&level);
+        let rows: Vec<usize> = sheet.tasks.iter().map(|t| t.rows.len()).collect();
+        assert_eq!((sheet.claims.len(), rows), (2, vec![1, 1]));
+        assert!(sheet.tasks[0].brief.contains("ONCE") && sheet.tasks[0].cases.is_empty());
+        assert_eq!(sheet.tasks[1].cases.len(), 6);
+    }
+
+    /// Two coins on an empty globe go round after each other at one turn of
+    /// the knob: the rod from the box to the escrow's foot lights, each coin
+    /// is seen up the lift, and the knob turns once.
+    #[test]
+    fn a_run_is_played_coin_by_coin_at_one_turn_of_the_knob() {
+        let (mut view, mut session) = played_on(fourth::level(), 0, "CCKC");
+        let audio = Audio::default();
+        let knob = view.controls.iter().position(|c| c.kind == Kind::Knob);
+        let knob = knob.expect("a knob");
+        let turned = view.controls[knob].goal;
+        let next = |r: &&Rod| (r.from, r.to) == (trip(), FOOT_PIN);
+        view.enqueue(session.press(fourth::KNOB));
+        let (mut lit, mut lifts, mut lifting) = (false, 0, false);
+        for _ in 0..1800 {
+            view.update(1.0 / 60.0, &audio, &session);
+            lit |= view.rods.iter().find(next).expect("a rod").glow > 0.0;
+            lifts += usize::from(!view.lifting.is_empty() && !lifting);
+            lifting = !view.lifting.is_empty();
+            let tube = view.tube.as_ref().unwrap();
+            assert!(tube.holds.len() <= fourth::ROOM);
+        }
+        // From 2 the till passes a coin up at 3, 4 and 5, keeps one at 0,
+        // and passes the last up at 1.
+        assert!(lit && view.settled());
+        assert_eq!(lifts, 4);
+        assert_eq!(view.controls[knob].goal, turned + TAU / 4.0);
+        assert_eq!(view.dials[0].goal, 7.0);
+        assert_eq!(view.tube.as_ref().map(|t| t.holds.len()), Some(1));
     }
 
     #[test]
