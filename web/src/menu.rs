@@ -12,14 +12,14 @@ const BRASS: Rgba = rgb(0xc9a24a);
 const ALARM: Rgba = rgb(0xd8452f);
 const INK: Rgba = rgb(0x17150f);
 
-const TAGLINE: &str = "TWO MACHINES, EACH WITH A GUARANTEE. PROVE IT WRONG.";
+const TAGLINE: &str = "EVERY MACHINE HAS A GUARANTEE. PROVE IT WRONG.";
 const HOW: &str = "CLICK A MACHINE, OR PRESS ITS NUMBER.";
 
 /// A card's width and height, the gap between two, and where the first one's
 /// top is.
 const CARD_W: f32 = 820.0;
-const CARD_H: f32 = 96.0;
-const CARD_GAP: f32 = 16.0;
+const CARD_H: f32 = 80.0;
+const CARD_GAP: f32 = 12.0;
 const CARDS_Y: f32 = 236.0;
 /// Where a card's text starts, to the right of its number.
 const TEXT_X: f32 = 92.0;
@@ -108,20 +108,20 @@ pub fn draw(g: &mut Gfx, cards: &[Card]) {
         g.rrect(x, y, w, h, 10.0, CARD_EDGE);
         g.rrect(x + 2.0, y + 2.0, w - 4.0, h - 4.0, 8.0, CARD);
         // Its number is its key.
-        g.rrect(x + 18.0, y + 20.0, 56.0, 56.0, 8.0, BRASS);
-        g.text_centred(x + 46.0, y + 30.0, 5.0, INK, &(i + 1).to_string());
+        g.rrect(x + 18.0, y + 12.0, 56.0, 56.0, 8.0, BRASS);
+        g.text_centred(x + 46.0, y + 22.0, 5.0, INK, &(i + 1).to_string());
 
-        g.text(x + TEXT_X, y + 16.0, 3.0, CREAM, card.title);
+        g.text(x + TEXT_X, y + 10.0, 3.0, CREAM, card.title);
         let kind_w = Gfx::text_width(card.kind, 2.0);
-        g.text(x + w - 20.0 - kind_w, y + 20.0, 2.0, BRASS, card.kind);
-        g.text(x + TEXT_X, y + 48.0, 1.5, SOFT, card.blurb);
+        g.text(x + w - 20.0 - kind_w, y + 14.0, 2.0, BRASS, card.kind);
+        g.text(x + TEXT_X, y + 40.0, 1.5, SOFT, card.blurb);
         let all = card.done == card.of;
         let colour = match card.done {
             0 => SOFT,
             _ if all => ALARM,
             _ => CREAM,
         };
-        g.text(x + TEXT_X, y + 70.0, 1.5, colour, &progress(card));
+        g.text(x + TEXT_X, y + 58.0, 1.5, colour, &progress(card));
     }
 }
 

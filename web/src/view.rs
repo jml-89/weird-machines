@@ -11,9 +11,10 @@
 //! No machine is named here. Parts are found and laid out from the machine's
 //! own table; the only thing taken on trust is an input's name, which picks
 //! how its control is drawn, unless the table shows it to be a slot. But the
-//! cabinet has room for two slots, one chute with one hopper under it, and
-//! three dials, which is as much as either machine there is needs. The tests
-//! fail a machine that needs more.
+//! cabinet has room for two slots, one chute with one hopper under it, three
+//! dials, and one feeler in the globe's pipe for whatever answers its giving
+//! nothing, which is as much as any machine there is needs. The tests fail a
+//! machine that needs more.
 //!
 //! A level whose tape is worked from several starts is shown from one of
 //! them at a time. Which one is the session's to say; this draws the machine
@@ -92,6 +93,8 @@ const WINDOW: (f32, f32, f32, f32) = (44.0, 228.0, 512.0, 372.0);
 const GATE: (f32, f32) = (GLOBE.0, 238.0);
 const DOOR: (f32, f32) = (GLOBE.0, 568.0);
 const PIPE_HALF: f32 = 15.0;
+/// The feeler that tells when the globe was asked for a token and had none.
+const EMPTY_PIN: (f32, f32) = (GATE.0 - PIPE_HALF - 14.0, GATE.1 + 22.0);
 
 /// The first slot; each one more stands `SLOT_STEP` to its right.
 const SLOT: (f32, f32) = (98.0, 262.0);
@@ -300,6 +303,8 @@ pub struct View {
     /// Whether anything feels the chute run dry, or a token land in the tray.
     feels_dry: bool,
     feels_tray: bool,
+    /// Whether anything feels a hopper no chute feeds give nothing.
+    feels_empty: bool,
     /// The machine's chute, if it has one.
     tube: Option<Tube>,
     /// How many tokens the tray has places for, and, where more than that
@@ -507,6 +512,8 @@ impl View {
             Trigger::Lands { at: Dest::Out } => Some(PLATE),
             Trigger::Lands { .. } => Some(box_mouth()),
             Trigger::Dry { .. } => Some(DRY_PIN),
+            Trigger::Empty { hopper } if fed[hopper.0] => Some(box_mouth()),
+            Trigger::Empty { .. } => Some(EMPTY_PIN),
         };
         let to = |effect: Effect| match effect {
             Effect::Nudge { wheel, .. } => Some(centre(wheel)),
@@ -515,6 +522,10 @@ impl View {
             Effect::Pass { .. } => Some(lift_foot()),
             Effect::Insert { .. } | Effect::Fall { .. } => None,
         };
+        let feels_empty = machine
+            .linkages
+            .iter()
+            .any(|k| matches!(k.trigger, Trigger::Empty { hopper } if !fed[hopper.0]));
         let mut rods: Vec<Rod> = Vec::new();
         for (i, linkage) in machine.linkages.iter().enumerate() {
             let Some(from) = from(linkage.trigger) else {
@@ -572,6 +583,7 @@ impl View {
             feelers,
             feels_dry: triggered(|t| matches!(t, Trigger::Dry { .. })),
             feels_tray: triggered(|t| matches!(t, Trigger::Lands { at: Dest::Out })),
+            feels_empty,
             tube,
             tray_room,
             tray_keeps,
@@ -587,7 +599,7 @@ impl View {
                 .orders
                 .iter()
                 .map(|o| match o.goal {
-                    Goal::Program { .. } => vec![false; level.begins()],
+                    ref goal if goal.from_every_start() => vec![false; level.begins()],
                     _ => Vec::new(),
                 })
                 .collect(),
@@ -813,7 +825,11 @@ impl View {
                 0.25
             }
             Event::Fall { kind, to, .. } => {
-                self.worked = true;
+                // A control that lets a token go with its own hand is seen
+                // to move, as one that turns a wheel is.
+                if !self.worked {
+                    self.work();
+                }
                 let Some(tube) = &mut self.tube else {
                     return 0.0;
                 };
@@ -837,8 +853,18 @@ impl View {
                 }
                 0.28
             }
-            // A chute run dry is how a run of the feeder ends: not news.
-            Event::Dry { .. } => 0.0,
+            // A chute run dry is how a run of the feeder ends: not news. But
+            // a control that found nothing to work on has been refused.
+            Event::Dry { .. } => {
+                if self.worked {
+                    return 0.0;
+                }
+                if let Some(i) = self.current {
+                    self.controls[i].shake = 1.0;
+                }
+                audio.play(Sound::Blocked);
+                0.25
+            }
             Event::Click { wheel, dir, .. } => {
                 if let Some(d) = self.dials.get_mut(wheel.0) {
                     d.goal += match dir {
@@ -997,6 +1023,11 @@ impl View {
         g.rrect(px - 22.0, top - 7.0, 44.0, 12.0, 4.0, BRASS_DARK);
         g.rrect(px - 26.0, bottom - 12.0, 52.0, 40.0, 7.0, STEEL_DARK);
         g.rect(px - 20.0, bottom - 6.0, 40.0, 3.0, STEEL);
+        // What feels the globe give nothing: a finger into the pipe.
+        if self.feels_empty {
+            let (ex, ey) = EMPTY_PIN;
+            g.rect(ex, ey - 2.0, px - PIPE_HALF + 8.0 - ex, 4.0, STEEL);
+        }
     }
 
     /// Every rod, dim at rest and bright for a moment after it has worked,
@@ -1457,6 +1488,20 @@ fn sheet(level: &Level) -> Sheet<'_> {
                 "PROGRAM IT. ONE TAPE, WORKED FROM EVERY START BELOW AT ONCE, TO LEAVE THE {wheel} SO FROM ALL OF THEM, NOT A {money} OUT OF POCKET FROM ANY. PICK A START, OR PRESS {WATCH_KEY}, TO WATCH IT FROM THERE:"
             )
         }
+        Goal::Read { wheel, .. } => {
+            let wheel = level.machine.wheels[wheel.0].name;
+            format!("SET THE {wheel}, WHICH NO CONTROL IS MEANT TO. LEAVE IT READING:")
+        }
+        Goal::Round { wheel } => {
+            let wheel = level.machine.wheels[wheel.0].name;
+            format!("COUNT WITH IT. SEND THE {wheel} ON FROM ITS LAST FIGURE:")
+        }
+        Goal::Always { wheel, .. } => {
+            let wheel = level.machine.wheels[wheel.0].name;
+            format!(
+                "PROGRAM IT. ONE TAPE, WORKED FROM EVERY START BELOW AT ONCE, TO LEAVE THE {wheel} SO FROM ALL OF THEM. PICK A START, OR PRESS {WATCH_KEY}, TO WATCH IT FROM THERE:"
+            )
+        }
         _ => String::new(),
     };
     // Orders that ask the same kind of thing stand together under one brief.
@@ -1466,7 +1511,7 @@ fn sheet(level: &Level) -> Sheet<'_> {
         let kind = std::mem::discriminant(&order.goal);
         if last != Some(kind) {
             let starts = level.starts.iter().map(|s| s.name);
-            let several = matches!(order.goal, Goal::Program { .. });
+            let several = order.goal.from_every_start();
             tasks.push(Tasks {
                 brief: brief(&order.goal),
                 rows: Vec::new(),
@@ -1534,6 +1579,8 @@ mod tests {
     use super::*;
     use wm_kernel::gumball1 as first;
     use wm_kernel::gumball13 as vendor;
+    use wm_kernel::gumball2 as second;
+    use wm_kernel::gumball3 as third;
     use wm_kernel::levels;
 
     fn views() -> Vec<View> {
@@ -1898,6 +1945,85 @@ mod tests {
         assert_eq!(session.watched(), 3);
     }
 
+    /// No. 2 and No. 3 are the same cabinet: a slot over an escrow that
+    /// holds one coin, a box with a lift back up from it, one dial, and a
+    /// feeler in the globe's pipe with a rod to the lift.
+    #[test]
+    fn the_counting_vendors_have_a_feeler_in_the_pipe_and_a_rod_to_the_lift() {
+        for level in [second::level(), third::level()] {
+            let view = View::new(&level);
+            assert!(view.dials.iter().all(|d| d.role == Role::Dial));
+            assert_eq!((view.dials.len(), view.fed.clone()), (1, vec![false, true]));
+            assert!(view.lifts && view.feels_empty && !view.feels_dry);
+            let rod = |r: &&Rod| (r.from, r.to) == (EMPTY_PIN, lift_foot());
+            let rods: Vec<&Rod> = view.rods.iter().filter(rod).collect();
+            assert_eq!(rods.len(), 1, "{}", level.title);
+            assert!(!rods[0].hand);
+            assert!(inside(EMPTY_PIN, WINDOW, 4.0));
+            // The safeguard is the only pawl either has.
+            let pawls: Vec<u8> = view.pawls.iter().map(|p| p.notch.at).collect();
+            let safeguard = level.title.ends_with("3");
+            assert_eq!(pawls, if safeguard { vec![0] } else { vec![] });
+        }
+        assert!(!View::new(&first::level()).feels_empty);
+    }
+
+    /// From whichever start it is looked at, what is shown once the tape has
+    /// been played is what the kernel holds there.
+    #[test]
+    fn the_counting_vendors_are_shown_as_the_kernel_holds_them() {
+        let tapes = [
+            "",
+            "CL",
+            "CKCK",
+            "CKCKKKKL",
+            "CKCKKKKKKCKKK",
+            "KLCCKKKKKKKKKKK",
+        ];
+        for level in [second::level(), third::level()] {
+            for start in 0..level.begins() {
+                for tape in tapes {
+                    let (view, session) = played_on(level.clone(), start, tape);
+                    let at = format!("{}: {tape} from {start}", level.title);
+                    let m = session.machine();
+                    let tube = view.tube.as_ref().unwrap();
+                    assert_eq!(tube.holds.len(), m.chutes[0].holds.len(), "{at}");
+                    assert!(tube.holds.iter().all(|t| t.above < 0.5 && t.hidden == 0.0));
+                    for (h, hopper) in m.hoppers.iter().enumerate() {
+                        assert_eq!(view.in_globe[h], hopper.count, "{at}: {}", hopper.name);
+                    }
+                    let shown = view.dials[0].goal.rem_euclid(m.wheels[0].size as f32);
+                    assert_eq!(shown, m.wheels[0].pos as f32, "{at}");
+                    assert_eq!(view.verdicts, session.verdicts(), "{at}");
+                    let cases: Vec<_> = (0..view.cases.len()).map(|i| session.cases(i)).collect();
+                    assert_eq!(view.cases, cases, "{at}");
+                }
+            }
+        }
+        let (view, _) = played_on(third::level(), 4, "CKCKKKKKKCKKK");
+        assert_eq!(view.cases[2], [true; 6]);
+    }
+
+    /// A knob that lets a coin fall is seen to turn, and one that finds the
+    /// escrow empty is seen to be refused.
+    #[test]
+    fn a_control_that_finds_the_escrow_dry_is_refused() {
+        let (mut view, mut session) = played_on(second::level(), 0, "C");
+        let audio = Audio::default();
+        let knob = view.controls.iter().position(|c| c.kind == Kind::Knob);
+        let knob = knob.expect("a knob");
+        view.enqueue(session.press(second::KNOB));
+        view.update(1.0 / 60.0, &audio, &session);
+        assert!(view.controls[knob].goal > 0.0 && view.controls[knob].shake == 0.0);
+        let turned = view.controls[knob].goal;
+        for _ in 0..900 {
+            view.update(1.0 / 60.0, &audio, &session);
+        }
+        view.enqueue(session.press(second::KNOB));
+        view.update(1.0 / 60.0, &audio, &session);
+        assert!(view.controls[knob].goal == turned && view.controls[knob].shake > 0.0);
+    }
+
     /// The back of the sheet has the guarantee, then each kind of thing to
     /// do under a brief of its own, and a box for each start only where the
     /// tape is worked from them all.
@@ -1915,6 +2041,15 @@ mod tests {
         let sheet = super::sheet(&level);
         assert_eq!((sheet.claims.len(), sheet.tasks.len()), (3, 1));
         assert_eq!(sheet.tasks[0].rows.len(), 6);
+        // The counting vendors reckon no money, and say nothing of any.
+        let level = second::level();
+        let sheet = super::sheet(&level);
+        assert_eq!((sheet.claims.len(), sheet.tasks.len()), (1, 2));
+        let level = third::level();
+        let sheet = super::sheet(&level);
+        assert_eq!((sheet.claims.len(), sheet.tasks.len()), (2, 1));
+        assert_eq!(sheet.tasks[0].cases.len(), 6);
+        assert!(!sheet.tasks[0].brief.contains("POCKET"));
     }
 
     #[test]

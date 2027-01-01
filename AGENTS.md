@@ -36,15 +36,25 @@ only plays those events back. It never decides what happens. A hopper holds
 identical tokens, and can pass one back up into a chute as whatever kind the
 linkage says; a chute keeps what each of its tokens is and the order they came
 in, and lets the first one go before any linkage can feel what it was.
+Nothing can feel what a hopper holds, or a token leaving it: only that it was
+asked for one and had none (`Trigger::Empty`).
 
-The game has one objective, and each level is a climb to it: **set the
-counter**. Make a machine that was never meant to be set hold the figure you
-choose. The rungs are a glitch (do once what the guarantee says cannot be
-done), a primitive (leave a wheel at a reading, for nothing), and a program
-(one tape that leaves it there whatever it read before). The last is what
-makes it a machine and not a trick: no recording of presses does it unless
-something in the machine behaves differently from different states. Build
-towards that rung; do not add mechanism that no rung needs.
+The game has one objective: **find the computer in a machine that was not
+built to be one**. No part of the machine is broken. Each does what the manual
+says of it, and only what the manual promises of the whole is false, because
+two honest parts meet in a way neither was made for. The ladder is how much of
+a computer is in the machine and how much is still in the player's hand:
+
+1. a **register**: it holds a number the player chose (No. 2);
+2. a **branch**: it does one of two things, and what it holds says which (No. 3);
+3. a **loop**: one press runs many steps;
+4. a **stored program**: what it holds is run as instructions;
+5. a **program as data**: the running program writes the store it runs from.
+
+Three and on are not built. Build the next rung as the last machine with one
+honest part more; do not add mechanism that no rung needs. A level that works
+only because a part falls short of its own line in the manual is off the
+ladder: No. 1 is one, and is kept as the record of that experiment.
 
 A level (`level.rs`) is a machine, its manual, the kind of token that is its
 money, and its orders, each with a `Goal` the kernel can judge. The manual is
@@ -55,21 +65,35 @@ wheel's workings in it. The first orders are its guarantee, which is false:
 things it says cannot be done. The rest are things to make it do, which the
 manual says nothing about: a `Hold` is a reading to leave a wheel at, a
 `Program` the same by one tape from every one of the level's `starts`, and a
-`Pull` what one working of an input is to pay out. Every goal reckons by what
+`Pull` what one working of an input is to pay out. Those reckon by what
 the player is out of pocket: money put in at a slot less money that has come
-back, out of a chute or out of the level's `till`. A session works the tape on
+back, out of a chute or out of the level's `till`. The ladder's own goals
+reckon no money and are asked of a wheel that is the machine's bookkeeping: a
+`Read` is a reading to leave it at, a `Round` is to send it on from its last
+figure, and an `Always` is a `Read` by one tape from every start. Their
+promises are an `Audit` (a wheel reads what a hopper has gained) and an
+`Earned` (a till keeps no more than the price of what was sold). A session works the tape on
 the machine from every start at once; the player looks at one of them, and
-every order but a `Program` is judged on the first, the machine as built.
+every order but a `Program` or an `Always` is judged on the first, the
+machine as built.
 
-Each level has a module of its own and a place in `wm_kernel::levels()`. There
-are two. Gumball Vendor No. 1 (`gumball1.rs`) is the introduction and the
-model for the three rungs: four linkages and one dial, whose knob is stopped at
-0 and not at 1. Gumball Vendor No. 13 (`gumball13.rs`) is older and much more
-intricate; its orders are payouts and have not been recast as rungs. Give a new
+Each level has a module of its own and a place in `wm_kernel::levels()`.
+There are four. Gumball Vendor No. 2 (`gumball2.rs`) is the register: a coin
+waits in an escrow, the knob drops it in the till, a wheel for the owner counts
+what lands there, and an empty globe has the till pass the coin back up. Sold
+out, the knob is one more on the wheel with the same coin. No. 3
+(`gumball3.rs`) is that machine, built by the same function, with a smaller
+wheel and a safeguard: the till passes nothing up while the wheel reads 0. The
+turn that brings the wheel round keeps the coin, and that is the branch. No. 1
+(`gumball1.rs`) sets a credit dial through a knob stopped at 0 and not at 1.
+No. 13 (`gumball13.rs`) is older and much more intricate: a stored program
+built too early, its orders payouts. Give a new
 level a test that pins a shortest program for every order with
 `level::shortest`, one that shows its guarantee holds when it is used as
-intended, and one that mends it and shows no order can then be done. A session
-keeps the shortest tape that has done each order; those outlast a reset.
+intended, and one that mends it and shows no order can then be done. On
+the ladder the mend is the bookkeeping made whole, and there is a test that
+the part the rung turns on is what does it. A session keeps the shortest tape
+that has done each order; those outlast a reset.
 
 A program (`computer/src/program.rs`) is the same for a device: its spec sheet,
 the price the spec names, and challenges, the first of them its guarantee. ACC-13
@@ -81,19 +105,20 @@ full bus, and show a mended unit that nothing breaks.
 Few machines have been built on either engine. Expect a new one to need new
 parts, in the engine and in its view, and say so in the change that adds them
 rather than describing either as general. Work goes into the kernel's levels
-first: `wm-computer` is parked until the three rungs have been shown to carry
-more than one machine there.
+first: `wm-computer` is parked until the ladder has been climbed there.
 
 The view (`web/src/view.rs`) draws a machine cut away, from its table. It
 knows no level by name, but it has room for only one shape of machine, given
 at the end of this paragraph. The wheel whose coming round lets a chute's token fall
 is drawn as a feeder at the tube's foot, the wheel whose pawls choose where it
-falls as a flap under that, and any other as a dial on a rack. Every linkage
+falls as a flap under that, and any other as a dial on a rack. What answers the globe giving
+nothing is a feeler in its pipe. Every linkage
 that moves something is a rod from what works it to what it moves, and lights
 when the kernel says it worked. An input that puts a token in a chute is drawn
 as a slot; otherwise only its name (`COIN`, `KNOB`, anything else is a lever)
 picks how its control is drawn, and its name's first letter is its key. The view has room for two slots, one chute with
-one hopper fed by it, and three dials; its tests fail a machine that needs more.
+one hopper fed by it, three dials and that one feeler; its tests fail a machine
+that needs more.
 It draws the machine it is handed, which for a level with several starts is
 the one the session says is being looked at.
 
