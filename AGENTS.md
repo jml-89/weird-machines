@@ -52,9 +52,12 @@ one hopper fed by it, and three dials; its tests fail a machine that needs more.
 ## Workflow
 
 - `main` is the integration branch. Do not commit to it directly.
-- Work on a feature branch (`feature/<short-name>`), push it, and open a pull
-  request to `main` with `gh pr create`.
-- Commit, push or open a pull request only when the human asks.
+- Work on a feature branch (`feature/<short-name>`). Commit as you go, in
+  coherent steps with clear messages; you need not wait to be asked.
+- Conclude a piece of work by pushing the branch and opening a pull request to
+  `main` with `gh pr create`. Do this when the work stands on its own, not
+  mid-change; if the task is plainly exploratory or the human says to hold off,
+  leave it unpushed and say so.
 - After opening a pull request or pushing to one, watch its checks to the end
   (`gh pr checks --watch`). If one fails, read the log (`gh run view --log-failed`),
   fix it on the branch and push again. The work is not done while a check is red
