@@ -1454,7 +1454,7 @@ fn sheet(level: &Level) -> Sheet<'_> {
         Goal::Program { wheel, .. } => {
             let wheel = level.machine.wheels[wheel.0].name;
             format!(
-                "PROGRAM IT. YOUR TAPE IS WORKED FROM EVERY START BELOW AT ONCE, AND IS TO LEAVE THE {wheel} SO FROM ALL OF THEM, NOT A {money} OUT OF POCKET FROM ANY. PICK A START, OR PRESS {WATCH_KEY}, TO WATCH IT WORKED FROM THERE:"
+                "PROGRAM IT. ONE TAPE, WORKED FROM EVERY START BELOW AT ONCE, TO LEAVE THE {wheel} SO FROM ALL OF THEM, NOT A {money} OUT OF POCKET FROM ANY. PICK A START, OR PRESS {WATCH_KEY}, TO WATCH IT FROM THERE:"
             )
         }
         _ => String::new(),
