@@ -3,10 +3,10 @@
 //! what each part is meant to do, and a guarantee it is meant to uphold. The
 //! first orders are that guarantee, and it does not hold: each can be broken.
 //! The rest are things to make it do: a payout to get from one working, a
-//! wheel to leave at a reading, or one tape that leaves it there wherever it
-//! began. A session is one sitting at it.
+//! wheel to leave at a reading or to bring round, or one tape that leaves it
+//! there wherever it began. A session is one sitting at it.
 
-use crate::machine::{Dest, Event, HopperId, InputId, Kind, Machine, WheelId};
+use crate::machine::{Dest, Dir, Event, HopperId, InputId, Kind, Machine, WheelId};
 
 /// One thing that came out of the machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +59,8 @@ pub struct Tally {
     took: Vec<Vec<bool>>,
     /// Where each wheel rests.
     reads: Vec<u8>,
+    /// For each hopper, how many more tokens it holds than it did.
+    gained: Vec<i64>,
     /// The hopper whose tokens are money, and the kind they are.
     till: Option<(HopperId, Kind)>,
 }
@@ -71,6 +73,7 @@ impl Tally {
             pocket: vec![0; machine.kinds.len()],
             took: vec![vec![false; machine.kinds.len()]; machine.hoppers.len()],
             reads: machine.wheels.iter().map(|w| w.pos).collect(),
+            gained: vec![0; machine.hoppers.len()],
             till: level.till.map(|till| (till, level.money)),
         }
     }
@@ -80,6 +83,7 @@ impl Tally {
             match *event {
                 Event::Drop { hopper, .. } => {
                     self.dropped[hopper.0] += 1;
+                    self.gained[hopper.0] -= 1;
                     if let Some((_, money)) = self.till.filter(|&(till, _)| till == hopper) {
                         self.pocket[money.0] -= 1;
                     }
@@ -95,7 +99,11 @@ impl Tally {
                     kind,
                     to: Dest::Hopper(hopper),
                     ..
-                } => self.took[hopper.0][kind.0] = true,
+                } => {
+                    self.took[hopper.0][kind.0] = true;
+                    self.gained[hopper.0] += 1;
+                }
+                Event::Pass { hopper, .. } => self.gained[hopper.0] -= 1,
                 _ => {}
             }
         }
@@ -116,6 +124,12 @@ impl Tally {
         self.reads[wheel.0]
     }
 
+    /// How many more tokens this hopper holds than it did when fresh. Less
+    /// than nothing when it has given more than it got.
+    pub fn gained(&self, hopper: HopperId) -> i64 {
+        self.gained[hopper.0]
+    }
+
     /// How many more tokens of this kind have been put in than have come
     /// back. Less than nothing when the machine has given more than it got.
     pub fn out_of_pocket(&self, kind: Kind) -> i64 {
@@ -123,13 +137,17 @@ impl Tally {
     }
 }
 
-/// What an order asks for. `Price`, `Profit` and `Only` are things the manual
-/// says cannot be done. The rest are things to make the machine do: a `Pull`
-/// is a payout to be got, a `Hold` a reading to leave a wheel at, and a
-/// `Program` one tape that leaves it there from every one of the level's
-/// starts. Every goal reckons in the level's money, and by what the player is
-/// out of pocket: what they have put in less what has come back. Money still
-/// waiting in a chute is not back yet.
+/// What an order asks for. `Price`, `Profit`, `Only`, `Audit` and `Earned`
+/// are things the manual says cannot be done. The rest are things to make the
+/// machine do: a `Pull` is a payout to be got, a `Hold` a reading to leave a
+/// wheel at, and a `Program` one tape that leaves it there from every one of
+/// the level's starts. Those reckon in the level's money, and by what the
+/// player is out of pocket: what they have put in less what has come back.
+/// Money still waiting in a chute is not back yet.
+///
+/// A `Read`, a `Round` and an `Always` are asked of a wheel that is the
+/// machine's own bookkeeping, which no control is meant to set. They reckon
+/// no money: what the wheel reads is all that is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Goal {
     /// The manual says each token out of `hopper` costs `each`. Have more out
@@ -141,6 +159,16 @@ pub enum Goal {
     /// The manual says nothing but money reaches `hopper`. Have a token of
     /// another kind fall into it.
     Only { hopper: HopperId },
+    /// The manual says `wheel` reads how many tokens `hopper` has gained
+    /// since the machine was built. Have it read anything else.
+    Audit { wheel: WheelId, hopper: HopperId },
+    /// The manual says `till` keeps `each` tokens for every one out of
+    /// `sold`, and no more. Have it keep more.
+    Earned {
+        till: HopperId,
+        sold: HopperId,
+        each: u32,
+    },
     /// Make one working of `input` pay out exactly `runs`, and be nothing
     /// out of pocket when it has.
     Pull { input: InputId, runs: Vec<Run> },
@@ -149,13 +177,32 @@ pub enum Goal {
     /// The same, by one tape, from every start the level has: the tape is
     /// worked on each of them, and has to leave every one of them so.
     Program { wheel: WheelId, at: u8 },
+    /// Leave `wheel` resting at `at`.
+    Read { wheel: WheelId, at: u8 },
+    /// Bring `wheel` forward past its last figure and round to its first.
+    Round { wheel: WheelId },
+    /// Leave `wheel` resting at `at` by one tape, from every start the level
+    /// has.
+    Always { wheel: WheelId, at: u8 },
 }
 
 impl Goal {
     /// Whether this is part of the guarantee: a thing the manual says cannot
     /// be done.
     pub fn is_claim(&self) -> bool {
-        matches!(self, Goal::Price { .. } | Goal::Profit | Goal::Only { .. })
+        matches!(
+            self,
+            Goal::Price { .. }
+                | Goal::Profit
+                | Goal::Only { .. }
+                | Goal::Audit { .. }
+                | Goal::Earned { .. }
+        )
+    }
+
+    /// Whether this is one tape to be worked from every start the level has.
+    pub fn from_every_start(&self) -> bool {
+        matches!(self, Goal::Program { .. } | Goal::Always { .. })
     }
 
     /// For a goal that is a reading to leave a wheel at: whether the machine
@@ -165,6 +212,7 @@ impl Goal {
             Goal::Hold { wheel, at } | Goal::Program { wheel, at } => {
                 tally.reads(wheel) == at && tally.out_of_pocket(money) <= 0
             }
+            Goal::Read { wheel, at } | Goal::Always { wheel, at } => tally.reads(wheel) == at,
             _ => false,
         }
     }
@@ -192,8 +240,24 @@ impl Goal {
                 input: pulled,
                 runs: wanted,
             } => input == Some(*pulled) && pocket <= 0 && runs(events) == *wanted,
-            Goal::Hold { .. } => self.left(money, tally),
-            Goal::Program { .. } => all.iter().all(|tally| self.left(money, tally)),
+            Goal::Audit { wheel, hopper } => {
+                i64::from(tally.reads(*wheel)) != tally.gained(*hopper)
+            }
+            Goal::Earned { till, sold, each } => {
+                let due = i64::from(tally.dropped(*sold)) * i64::from(*each);
+                tally.gained(*till) > due
+            }
+            Goal::Round { wheel } => {
+                let round = Event::Wrap {
+                    wheel: *wheel,
+                    dir: Dir::Forward,
+                };
+                events.contains(&round)
+            }
+            Goal::Hold { .. } | Goal::Read { .. } => self.left(money, tally),
+            Goal::Program { .. } | Goal::Always { .. } => {
+                all.iter().all(|tally| self.left(money, tally))
+            }
         }
     }
 }
@@ -391,7 +455,7 @@ impl Session {
     /// them the tape so far leaves as the order wants. Empty for any other.
     pub fn cases(&self, order: usize) -> Vec<bool> {
         let goal = &self.level.orders[order].goal;
-        if !matches!(goal, Goal::Program { .. }) {
+        if !goal.from_every_start() {
             return Vec::new();
         }
         let left = |(_, tally): &(Machine, Tally)| goal.left(self.level.money, tally);

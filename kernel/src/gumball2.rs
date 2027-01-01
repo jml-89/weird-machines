@@ -1,0 +1,377 @@
+//! Gumball Vendor No. 2: a vendor that keeps no count of you, and a register.
+//!
+//! A coin waits in the escrow. The knob lets it fall into the till and the
+//! globe gives a gumball; the lever hands back a coin that still waits. With
+//! the globe empty the till passes the coin back up into the escrow. For the
+//! owner there is a wheel, TAKINGS, that goes on one for every coin that
+//! falls into the till. Every part does what the manual says of it.
+//!
+//! But nothing can feel a coin leave a hopper. TAKINGS counts what lands in
+//! the till, and the coin a sold-out globe sends back up lands there every
+//! time the knob is turned. So with the globe empty the knob is no longer a
+//! purchase. It is one more on a wheel, with the same coin, as often as it is
+//! turned: the vendor holds a number the player chose, and the player does
+//! everything else by hand.
+//!
+//! No. 3 (`gumball3.rs`) is this machine with a smaller wheel and one pawl
+//! more, and is built by [`machine`] too.
+
+use std::collections::VecDeque;
+
+use crate::level::{Goal, Level, Order};
+use crate::machine::{
+    Chute, ChuteId, Dest, Dir, Effect, Hopper, HopperId, InputId, Kind, Linkage, Machine, Notch,
+    Trigger, Wheel, WheelId,
+};
+
+pub const TAKINGS: WheelId = WheelId(0);
+pub const GUMBALLS: HopperId = HopperId(0);
+pub const TILL: HopperId = HopperId(1);
+pub const ESCROW: ChuteId = ChuteId(0);
+pub const A_COIN: Kind = Kind(0);
+pub const COIN: InputId = InputId(0);
+pub const KNOB: InputId = InputId(1);
+pub const LEVER: InputId = InputId(2);
+
+/// How many figures TAKINGS has: bringing it round is counting this many.
+pub const PLACES: u8 = 10;
+/// What the globe holds when the machine is built.
+pub const STOCK: u32 = 1;
+
+/// The place in the table of the linkage that answers an empty globe.
+#[cfg(test)]
+pub(crate) const SOLD_OUT: usize = 3;
+
+/// A vendor of this family, as it stands when TAKINGS reads `taken` and the
+/// globe has sold what it could of that. `places` is how many figures
+/// TAKINGS has. With `safeguard` the till hands nothing back while TAKINGS
+/// reads 0.
+pub(crate) fn machine(places: u8, safeguard: bool, taken: u8) -> Machine {
+    let on = |trigger, pawls: &[Notch], effects: &[Effect]| Linkage {
+        trigger,
+        pawls: pawls.to_vec(),
+        effects: effects.to_vec(),
+    };
+    let nothing_taken = Notch {
+        wheel: TAKINGS,
+        at: 0,
+    };
+    let guard: &[Notch] = if safeguard { &[nothing_taken] } else { &[] };
+    let sold = u32::from(taken).min(STOCK);
+    Machine {
+        wheels: vec![Wheel {
+            name: "TAKINGS",
+            size: places,
+            pos: taken,
+        }],
+        hoppers: vec![
+            Hopper {
+                name: "GUMBALLS",
+                count: STOCK - sold,
+            },
+            Hopper {
+                name: "TILL",
+                count: sold,
+            },
+        ],
+        chutes: vec![Chute {
+            name: "ESCROW",
+            room: 1,
+            holds: VecDeque::new(),
+        }],
+        kinds: vec!["COIN"],
+        inputs: vec!["COIN", "KNOB", "LEVER"],
+        linkages: vec![
+            on(
+                Trigger::Input(COIN),
+                &[],
+                &[Effect::Insert {
+                    chute: ESCROW,
+                    kind: A_COIN,
+                }],
+            ),
+            on(
+                Trigger::Input(KNOB),
+                &[],
+                &[Effect::Fall {
+                    chute: ESCROW,
+                    to: Dest::Hopper(TILL),
+                }],
+            ),
+            // Counted as it lands: there is nowhere else to count it.
+            on(
+                Trigger::Lands {
+                    at: Dest::Hopper(TILL),
+                },
+                &[],
+                &[
+                    Effect::Nudge {
+                        wheel: TAKINGS,
+                        dir: Dir::Forward,
+                        clicks: 1,
+                    },
+                    Effect::Release { hopper: GUMBALLS },
+                ],
+            ),
+            // Sold out. The coin goes back where it is still the customer's.
+            on(
+                Trigger::Empty { hopper: GUMBALLS },
+                guard,
+                &[Effect::Pass {
+                    hopper: TILL,
+                    chute: ESCROW,
+                    kind: A_COIN,
+                }],
+            ),
+            on(
+                Trigger::Input(LEVER),
+                &[],
+                &[Effect::Fall {
+                    chute: ESCROW,
+                    to: Dest::Out,
+                }],
+            ),
+        ],
+    }
+}
+
+/// What the manual says of the parts every vendor of this family has.
+pub(crate) const PARTS: [(&str, &str); 7] = [
+    ("COIN", "MONEY. ONE BUYS A GUMBALL."),
+    (
+        "ESCROW",
+        "HOLDS YOUR COIN UNTIL YOU TURN THE KNOB. IT IS STILL YOURS.",
+    ),
+    ("KNOB", "BUY. YOUR COIN IS SPENT ON A GUMBALL."),
+    ("LEVER", "REFUND. HANDS BACK THE COIN THAT WAITS."),
+    (
+        "GLOBE",
+        "HOLDS THE GUMBALLS. WHEN IT IS EMPTY YOUR COIN IS PUT BACK IN THE ESCROW.",
+    ),
+    ("TILL", "KEEPS THE COINS THAT WERE SPENT."),
+    (
+        "TAKINGS",
+        "FOR THE OWNER, NOT FOR YOU. THE COUNT OF WHAT THE TILL HAS KEPT.",
+    ),
+];
+
+/// The promise every vendor of this family makes of its bookkeeping.
+pub(crate) fn audit() -> Order {
+    Order {
+        text: "TAKINGS READS THE COINS THE TILL HAS KEPT.",
+        goal: Goal::Audit {
+            wheel: TAKINGS,
+            hopper: TILL,
+        },
+    }
+}
+
+pub fn level() -> Level {
+    Level {
+        title: "GUMBALL VENDOR NO. 2",
+        blurb: "IT SELLS GUMBALLS AND KEEPS NO COUNT OF YOU. MAKE IT COUNT TO TEN.",
+        parts: &PARTS,
+        orders: vec![
+            audit(),
+            Order {
+                text: "AT 5.",
+                goal: Goal::Read {
+                    wheel: TAKINGS,
+                    at: 5,
+                },
+            },
+            Order {
+                text: "TO TEN: PAST 9 AND ROUND TO 0.",
+                goal: Goal::Round { wheel: TAKINGS },
+            },
+        ],
+        money: A_COIN,
+        till: None,
+        machine: machine(PLACES, false, 0),
+        starts: Vec::new(),
+    }
+}
+
+/// The same machine with its bookkeeping made whole: a coin the till passes
+/// back up is counted back. Kept for the tests of this family, which show
+/// that nothing can then be done.
+#[cfg(test)]
+pub(crate) fn mend(m: &mut Machine) {
+    m.linkages[SOLD_OUT].effects.insert(
+        0,
+        Effect::Nudge {
+            wheel: TAKINGS,
+            dir: Dir::Back,
+            clicks: 1,
+        },
+    );
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::level::{shortest, Session, Verdict};
+    use crate::machine::Event;
+    use std::collections::HashSet;
+
+    pub(crate) fn input(c: char) -> InputId {
+        match c {
+            'C' => COIN,
+            'K' => KNOB,
+            'L' => LEVER,
+            _ => panic!("no input {c}"),
+        }
+    }
+
+    pub(crate) fn letters(tape: &[InputId]) -> String {
+        tape.iter().map(|i| ['C', 'K', 'L'][i.0]).collect()
+    }
+
+    /// Work `tape` and say what its last input caused.
+    pub(crate) fn run(s: &mut Session, tape: &str) -> Vec<Event> {
+        let mut last = Vec::new();
+        for c in tape.chars() {
+            last = s.press(input(c));
+        }
+        last
+    }
+
+    /// What TAKINGS reads, what the till and the globe hold, how many coins
+    /// wait in the escrow, and what the player is out of pocket.
+    pub(crate) fn stands(s: &Session) -> (u8, u32, u32, usize, i64) {
+        let m = s.machine();
+        (
+            m.wheel(TAKINGS).pos,
+            m.hopper(TILL).count,
+            m.hopper(GUMBALLS).count,
+            m.chute(ESCROW).holds.len(),
+            s.out_of_pocket(),
+        )
+    }
+
+    pub(crate) fn open(s: &Session) -> bool {
+        s.verdicts().iter().all(|&v| v == Verdict::Open)
+    }
+
+    /// Every tape on `level` with its globe holding `stock`, until the globe
+    /// is empty: the knob is never turned on an empty globe. Only what the
+    /// manual promises is kept of its orders, and every machine met on the
+    /// way is handed to `check`.
+    pub(crate) fn with_gumballs_to_sell(mut level: Level, stock: u32, check: impl Fn(&Session)) {
+        level.machine.hoppers[GUMBALLS.0].count = stock;
+        level.starts.clear();
+        level.orders.retain(|o| o.goal.is_claim());
+        let fresh = Session::new(level);
+        let key = |s: &Session| (s.machine().clone(), s.out_of_pocket());
+        let mut seen = HashSet::from([key(&fresh)]);
+        let mut todo = vec![fresh];
+        let mut sold_out = false;
+        while let Some(session) = todo.pop() {
+            if session.machine().hopper(GUMBALLS).count == 0 {
+                sold_out = true;
+                continue;
+            }
+            for input in [COIN, KNOB, LEVER] {
+                let mut next = session.clone();
+                next.press(input);
+                check(&next);
+                if seen.insert(key(&next)) {
+                    todo.push(next);
+                }
+            }
+        }
+        assert!(sold_out);
+    }
+
+    #[test]
+    fn a_coin_buys_a_gumball_and_the_lever_hands_a_waiting_coin_back() {
+        let mut s = Session::new(level());
+        run(&mut s, "C");
+        assert_eq!(stands(&s), (0, 0, STOCK, 1, 1));
+        // The escrow has room for one.
+        let refused = Event::Refused {
+            chute: ESCROW,
+            kind: A_COIN,
+        };
+        assert_eq!(run(&mut s, "C").last(), Some(&refused));
+        run(&mut s, "L");
+        assert_eq!(stands(&s), (0, 0, STOCK, 0, 0));
+        let sold = Event::Drop {
+            hopper: GUMBALLS,
+            remaining: STOCK - 1,
+        };
+        assert!(run(&mut s, "CK").contains(&sold));
+        assert_eq!(stands(&s), (1, 1, STOCK - 1, 0, 1));
+        // With nothing waiting the knob and the lever find the escrow dry.
+        let dry = Event::Dry { chute: ESCROW };
+        assert_eq!(run(&mut s, "K").last(), Some(&dry));
+        assert_eq!(run(&mut s, "L").last(), Some(&dry));
+        assert!(open(&s));
+    }
+
+    /// While there is a gumball to sell, TAKINGS reads what the till has
+    /// kept, whatever is done.
+    #[test]
+    fn with_gumballs_to_sell_the_guarantee_holds() {
+        with_gumballs_to_sell(level(), 6, |s| {
+            assert!(open(s));
+            let (takings, till, globe, ..) = stands(s);
+            assert_eq!(u32::from(takings), till);
+            assert_eq!(till, 6 - globe);
+        });
+    }
+
+    /// Sold out, the coin comes back as the manual says. TAKINGS has counted
+    /// it all the same, and counts it again at every turn of the knob.
+    #[test]
+    fn sold_out_the_knob_counts_one_coin_over_and_over() {
+        let mut s = Session::new(level());
+        run(&mut s, "CK");
+        let events = run(&mut s, "CK");
+        let back = Event::Pass {
+            hopper: TILL,
+            chute: ESCROW,
+            kind: A_COIN,
+            remaining: 1,
+        };
+        assert_eq!(events.last(), Some(&back));
+        assert_eq!(stands(&s), (2, 1, 0, 1, 2));
+        assert_eq!(s.verdict(0), Verdict::Falsified);
+        run(&mut s, "KKK");
+        assert_eq!(stands(&s), (5, 1, 0, 1, 2));
+        assert_eq!(s.verdict(1), Verdict::Falsified);
+        assert_eq!(s.verdict(2), Verdict::Open);
+        let round = Event::Wrap {
+            wheel: TAKINGS,
+            dir: Dir::Forward,
+        };
+        assert!(run(&mut s, "KKKKK").contains(&round));
+        assert_eq!(s.verdict(2), Verdict::Falsified);
+        // And the coin is still the player's to take.
+        run(&mut s, "L");
+        assert_eq!(stands(&s), (0, 1, 0, 0, 1));
+    }
+
+    #[test]
+    fn every_order_has_a_program_and_these_are_the_shortest() {
+        let l = level();
+        let programs: Vec<String> = (0..l.orders.len())
+            .map(|i| letters(&shortest(&l, i).expect("it can be done")))
+            .collect();
+        assert_eq!(programs, ["CKCK", "CKCKKKK", "CKCKKKKKKKKK"]);
+    }
+
+    /// Count the coin back when the till passes it up and TAKINGS reads what
+    /// the till has kept, whatever is done: no order can be filled.
+    #[test]
+    fn with_the_coin_counted_back_nothing_can_be_done() {
+        let mut l = level();
+        mend(&mut l.machine);
+        let mut s = Session::new(l.clone());
+        run(&mut s, "CKCKKK");
+        assert_eq!(stands(&s), (1, 1, 0, 1, 2));
+        for order in 0..l.orders.len() {
+            assert_eq!(shortest(&l, order), None, "{}", l.orders[order].text);
+        }
+    }
+}

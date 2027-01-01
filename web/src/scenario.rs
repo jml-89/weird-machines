@@ -287,7 +287,13 @@ mod tests {
     /// What was proved at a machine is still on its card after a restart.
     #[test]
     fn a_restart_clears_the_tape_and_keeps_what_was_proved() {
-        for (i, keys) in [(0, "CK"), (1, "SCK"), (2, "11100G")] {
+        for (i, keys) in [
+            (0, "CK"),
+            (1, "CKCK"),
+            (2, "CKCK"),
+            (3, "SCK"),
+            (4, "11100G"),
+        ] {
             let mut s = Scenario::all().swap_remove(i);
             for key in keys.chars() {
                 s.key(&key.to_string());

@@ -1,9 +1,9 @@
 //! The weird-machines kernel: the clockwork engine and the machine built on
 //! it, and nothing about how either is shown or heard.
 //!
-//! A machine is made of wheels, hoppers, chutes and linkages. These four
+//! A machine is made of wheels, hoppers, chutes and linkages. These five
 //! things are true of the engine as it stands. They were arrived at with the
-//! two machines there are, and a third may well need more:
+//! machines there are, and the next may well need more:
 //!
 //! 1. **Wheels wrap.** A wheel has a fixed number of positions; going past
 //!    either end comes back round.
@@ -14,9 +14,14 @@
 //! 4. **Chutes are blind.** A chute keeps its tokens in the order they came
 //!    and lets the first one go without knowing what it is. A linkage can
 //!    feel what it was only once it has left.
+//! 5. **Hoppers are blinder.** Nothing can feel what a hopper holds, or that
+//!    a token has left it. A linkage can feel only that one was asked for a
+//!    token and had none.
 
 pub mod gumball1;
 pub mod gumball13;
+pub mod gumball2;
+pub mod gumball3;
 pub mod level;
 pub mod machine;
 
@@ -28,7 +33,12 @@ pub use machine::{
 
 /// Every machine in the game, in the order the player meets them.
 pub fn levels() -> Vec<Level> {
-    vec![gumball1::level(), gumball13::level()]
+    vec![
+        gumball1::level(),
+        gumball2::level(),
+        gumball3::level(),
+        gumball13::level(),
+    ]
 }
 
 /// What must be true of every machine, whichever it is. A new level that
@@ -70,7 +80,7 @@ mod tests {
                 rest.clone().all(|o| !o.goal.is_claim()),
                 "{t}: a late claim"
             );
-            let programs = rest.filter(|o| matches!(o.goal, Goal::Program { .. }));
+            let programs = rest.filter(|o| o.goal.from_every_start());
             assert_eq!(programs.count() > 0, !level.starts.is_empty(), "{t}");
             if let Some(first) = level.starts.first() {
                 assert_eq!(first.machine, *m, "{t}: the first start is as built");
@@ -92,7 +102,24 @@ mod tests {
                 match &order.goal {
                     Goal::Price { hopper: h, .. } | Goal::Only { hopper: h } => hopper(*h),
                     Goal::Profit => {}
-                    Goal::Hold { wheel: w, at } | Goal::Program { wheel: w, at } => {
+                    Goal::Audit {
+                        wheel: w,
+                        hopper: h,
+                    } => {
+                        wheel(*w);
+                        hopper(*h);
+                    }
+                    Goal::Earned { till, sold, .. } => {
+                        hopper(*till);
+                        hopper(*sold);
+                    }
+                    Goal::Round { wheel: w } => {
+                        wheel(*w);
+                    }
+                    Goal::Hold { wheel: w, at }
+                    | Goal::Program { wheel: w, at }
+                    | Goal::Read { wheel: w, at }
+                    | Goal::Always { wheel: w, at } => {
                         assert!(*at < wheel(*w).size, "{t}: {o}");
                     }
                     Goal::Pull { input, runs } => {
@@ -119,6 +146,7 @@ mod tests {
                     }
                     Trigger::Lands { at } => dest(at),
                     Trigger::Dry { chute: c } => chute(c),
+                    Trigger::Empty { hopper: h } => hopper(h),
                 }
                 for n in &k.pawls {
                     assert!(n.at < wheel(n.wheel).size, "{t}: {n:?} is off its wheel");

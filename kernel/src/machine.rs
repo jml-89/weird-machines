@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 
-/// Clicks and falls one input may cause before the mechanism is declared
-/// jammed. A linkage table can describe a cascade that never settles; this
+/// Clicks, falls and askings of an empty hopper one input may cause before
+/// the mechanism is declared jammed. A linkage table can describe a cascade that never settles; this
 /// bounds it.
 pub const JAM_LIMIT: u32 = 4096;
 
@@ -84,6 +84,9 @@ pub enum Trigger {
     Lands { at: Dest },
     /// This chute was asked for a token and had none.
     Dry { chute: ChuteId },
+    /// This hopper was asked for a token and had none. Nothing can feel what
+    /// a hopper holds; only that it has just failed to give.
+    Empty { hopper: HopperId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -217,7 +220,8 @@ impl Machine {
     pub fn press(&mut self, input: InputId) -> Vec<Event> {
         let mut events = vec![Event::Input { input }];
         let mut pending = VecDeque::from([Trigger::Input(input)]);
-        // Clicks and falls so far: everything that could go on for ever.
+        // Clicks, falls and askings of an empty hopper so far: everything
+        // that could go on for ever.
         let mut moves = 0u32;
 
         while let Some(trigger) = pending.pop_front() {
@@ -249,7 +253,13 @@ impl Machine {
                         Effect::Release { hopper } => {
                             let h = &mut self.hoppers[hopper.0];
                             if h.count == 0 {
+                                if moves == JAM_LIMIT {
+                                    events.push(Event::Jam);
+                                    return events;
+                                }
+                                moves += 1;
                                 events.push(Event::Empty { hopper });
+                                pending.push_back(Trigger::Empty { hopper });
                             } else {
                                 h.count -= 1;
                                 events.push(Event::Drop {
@@ -296,7 +306,13 @@ impl Machine {
                             let h = &mut self.hoppers[hopper.0];
                             let c = &mut self.chutes[chute.0];
                             if h.count == 0 {
+                                if moves == JAM_LIMIT {
+                                    events.push(Event::Jam);
+                                    return events;
+                                }
+                                moves += 1;
                                 events.push(Event::Empty { hopper });
+                                pending.push_back(Trigger::Empty { hopper });
                             } else if c.holds.len() == c.room {
                                 events.push(Event::Refused { chute, kind });
                             } else {
@@ -657,6 +673,40 @@ mod tests {
         };
         assert_eq!(m.press(InputId(4)).last(), Some(&refused));
         assert_eq!(m.hoppers[0].count, 1);
+    }
+
+    /// A hopper says it is empty only when it is asked, and a linkage can
+    /// answer that. One that answers by asking again jams.
+    #[test]
+    fn an_empty_hopper_is_felt_when_it_is_asked() {
+        let mut m = tube();
+        m.inputs.push("give");
+        m.linkages.push(Linkage {
+            trigger: Trigger::Input(InputId(4)),
+            pawls: vec![],
+            effects: vec![Effect::Release { hopper: BOX }],
+        });
+        m.linkages.push(Linkage {
+            trigger: Trigger::Empty { hopper: BOX },
+            pawls: vec![],
+            effects: vec![Effect::Nudge {
+                wheel: WheelId(0),
+                dir: Dir::Forward,
+                clicks: 1,
+            }],
+        });
+        m.hoppers[0].count = 1;
+        m.press(InputId(4));
+        assert_eq!((m.hoppers[0].count, m.wheels[0].pos), (0, 0));
+        let events = m.press(InputId(4));
+        assert!(events.contains(&Event::Empty { hopper: BOX }));
+        assert_eq!(m.wheels[0].pos, 1);
+        m.linkages.push(Linkage {
+            trigger: Trigger::Empty { hopper: BOX },
+            pawls: vec![],
+            effects: vec![Effect::Release { hopper: BOX }],
+        });
+        assert_eq!(m.press(InputId(4)).last(), Some(&Event::Jam));
     }
 
     #[test]
