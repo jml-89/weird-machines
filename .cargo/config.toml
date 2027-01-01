@@ -1,0 +1,6 @@
+# `cargo pure` builds the kernel's crates for a target that has no `std` at
+# all. If one of them, or anything one of them depends on, reaches for the
+# operating system, there is nothing there and the build fails.
+# (`rustup target add wasm32v1-none`.)
+[alias]
+pure = "check -p wm-engine -p wm-kernel --lib --target wasm32v1-none"

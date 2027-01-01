@@ -21,7 +21,9 @@
 //! No. 3 (`gumball3.rs`) is this machine with one small wheel for a counter
 //! and one pawl more, and is built by [`machine`] too.
 
-use std::collections::VecDeque;
+use alloc::collections::VecDeque;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use crate::level::{Goal, Level, Order};
 use crate::machine::{

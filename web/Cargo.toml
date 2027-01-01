@@ -31,3 +31,6 @@ features = [
     "Window",
     "console",
 ]
+
+# Not the workspace's lints: those are for the kernel's crates.
+[lints]

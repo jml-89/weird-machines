@@ -30,7 +30,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal \
             --component rustfmt --component clippy \
-            --target wasm32-unknown-unknown
+            --target wasm32-unknown-unknown --target wasm32v1-none
           rustup default stable
 
       - uses: actions/cache@v6
@@ -51,6 +51,18 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+      # The kernel's crates are pure: they do no IO. Built for a target with
+      # no std, they cannot reach the operating system, and they may depend
+      # on nothing but each other, so nothing can reach it for them.
+      - name: The kernel is pure
+        run: |
+          cargo pure --locked
+          deps=$(cargo tree --locked -p wm-engine -p wm-kernel --edges normal,build,dev --prefix none)
+          if echo "$deps" | grep -v -e '^$' -e '^wm-engine ' -e '^wm-kernel '; then
+            echo "::error::a kernel crate depends on something outside the kernel"
+            exit 1
+          fi
 
       - name: Install Trunk
         run: |

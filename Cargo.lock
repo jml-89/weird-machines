@@ -167,8 +167,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wm-engine"
+version = "0.1.0"
+
+[[package]]
 name = "wm-kernel"
 version = "0.1.0"
+dependencies = [
+ "wm-engine",
+]
 
 [[package]]
 name = "wm-web"

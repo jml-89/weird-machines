@@ -5,9 +5,11 @@ current: update it in the same change that makes it wrong.
 
 ## Shape of the project
 
-- A Rust **kernel core** holds all the logic. It knows nothing about the browser:
-  no `wasm-bindgen`, `web-sys` or `js-sys` in its dependency tree, and it builds
-  and tests natively with plain `cargo test`.
+- A Rust **kernel core** holds all the logic, in crates that are **pure**: they
+  do no IO. Each is `no_std` (with `alloc`), has no `unsafe`, and depends on
+  nothing but another kernel crate, so there is no file, clock, socket or
+  browser for it to reach. It builds and tests natively with plain
+  `cargo test`; only tests are built with `std`.
 - A Rust **web crate** compiles to WebAssembly and presents the kernel through
   WebGL (video) and WebAudio (sound). Browser bindings live here and only here.
 - **TypeScript is minimal**: enough to load the wasm module, hand it a canvas and
@@ -16,14 +18,16 @@ current: update it in the same change that makes it wrong.
 
 Dependencies point one way: web crate → kernel. Never the reverse.
 
-Layout: `kernel/` is the kernel (`wm-kernel`), `web/` is the web crate
-(`wm-web`) with its `index.html`. `Trunk.toml` at the root points Trunk at it,
+Layout: `kernel/engine/` is the engine (`wm-engine`), which knows of no level;
+`kernel/` is the rest of the kernel (`wm-kernel`): levels, sessions and the
+machines built, with the engine re-exported as `wm_kernel::machine`. `web/` is
+the web crate (`wm-web`) with its `index.html`; it depends on `wm-kernel` alone. `Trunk.toml` at the root points Trunk at it,
 so run `trunk`
 from the root. There is no TypeScript yet: Trunk loads the module and the wasm
 entry point finds the canvas and opens the audio context itself.
 
 In the kernel, a machine is wheels, hoppers, chutes and a table of linkages
-(`machine.rs`); pressing an input returns the list of events that followed, which
+(`wm-engine`); pressing an input returns the list of events that followed, which
 says of every linkage whether it worked or which pawl stopped it. The web crate
 only plays those events back. It never decides what happens. A hopper holds
 identical tokens, and can pass one back up into a chute as whatever kind the
@@ -121,7 +125,7 @@ how its control is drawn, and its name's first letter is its key. It draws the
 machine it is handed, which for a level with several starts is the one the
 session says is being looked at.
 
-The engine (`machine.rs`) can do more than any level asks of it or the view
+The engine (`wm-engine`) can do more than any level asks of it or the view
 can show: a linkage worked by what leaves a chute or lands in the tray, or by
 a chute running dry, and tokens of more than one kind. Of a wheel coming
 round the view can show only a carry to the next drum. Expect the next rung to need new parts in the view, and say so in the
@@ -139,6 +143,23 @@ under it: filled when the tape so far does it from there, and picked (or F,
 `view::WATCH_KEY`, which no control may take) to watch the tape played again
 from that start. A reset leaves the sheet the way up it was and the start
 where it was.
+
+## Purity
+
+Three things hold the kernel's crates to doing no IO, and CI runs all three:
+
+- `cargo pure` (an alias in `.cargo/config.toml`) builds them for
+  `wasm32v1-none`, a target with no `std`. Anything that reaches for the
+  operating system, in them or under them, does not build.
+- `unsafe_code = "forbid"` in `[workspace.lints]`, which each kernel crate
+  inherits, so none can declare a foreign function to do it instead.
+- `cargo tree` shows they depend on nothing outside the kernel (the step is in
+  `ci.yml`). Ask before giving one a dependency.
+
+A new kernel crate goes under `kernel/`, starts with
+`#![cfg_attr(not(test), no_std)]`, inherits the workspace lints, and is added
+to the alias and to the `cargo tree` step. Do not loosen any of these to get
+something in: what needs IO belongs in the web crate.
 
 ## Workflow
 
@@ -161,7 +182,8 @@ where it was.
 ## CI and deployment
 
 - `.github/workflows/ci.yml` runs on every pull request and on `main`: `cargo fmt
-  --check`, clippy with warnings as errors, the tests, and a release `trunk build`.
+  --check`, clippy with warnings as errors, the tests, the kernel's purity, and
+  a release `trunk build`.
 - On `main` the same run then publishes `dist/` to GitHub Pages
   (<https://jml-89.github.io/weird-machines/>). The site is served from a
   sub-path, so the build uses `--public-url ./`; keep asset paths relative.
@@ -177,7 +199,8 @@ where it was.
 
 ## Toolchain
 
-- Use a rustup-managed stable toolchain with the `wasm32-unknown-unknown` target.
+- Use a rustup-managed stable toolchain with the `wasm32-unknown-unknown` target,
+  and `wasm32v1-none` for `cargo pure`.
   A distro-packaged `cargo` usually has no wasm target; if a wasm build fails with
   a missing `core`/`std`, check which `cargo` is first on `PATH`.
 - The web build goes through [Trunk](https://trunkrs.dev) (`cargo install --locked trunk`):
@@ -193,5 +216,6 @@ where it was.
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`
   are clean.
 - `cargo test --workspace` passes.
+- `cargo pure` succeeds.
 - `trunk build` succeeds.
 - Report what was and was not verified; do not claim a browser check you did not run.

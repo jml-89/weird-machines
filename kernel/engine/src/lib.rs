@@ -1,6 +1,31 @@
 //! Wheels, hoppers, chutes and linkages, and the one function that moves them.
+//!
+//! These five things are true of the engine as it stands. They were arrived
+//! at with the machines there are, and the next may well need more:
+//!
+//! 1. **Wheels wrap.** A wheel has a fixed number of positions; going past
+//!    either end comes back round.
+//! 2. **Notches are local.** A pawl senses one position of one wheel. It cannot
+//!    compare, and it cannot sense a range.
+//! 3. **Linkages are conditional nudges.** When something happens, and no pawl
+//!    objects, wheels are nudged. Nudges cascade.
+//! 4. **Chutes are blind.** A chute keeps its tokens in the order they came
+//!    and lets the first one go without knowing what it is. A linkage can
+//!    feel what it was only once it has left.
+//! 5. **Hoppers are blinder.** Nothing can feel what a hopper holds, or that
+//!    a token has left it. A linkage can feel only that one was asked for a
+//!    token and had none.
+//!
+//! The crate is pure: `no_std`, no `unsafe`, no dependencies. Its tests are
+//! built with `std`; nothing else is.
 
-use std::collections::VecDeque;
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
+use alloc::collections::VecDeque;
+use alloc::vec;
+use alloc::vec::Vec;
 
 /// Clicks, falls and askings of an empty hopper one input may cause before
 /// the mechanism is declared jammed. A linkage table can describe a cascade that never settles; this
