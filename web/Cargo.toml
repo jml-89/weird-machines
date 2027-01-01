@@ -6,7 +6,6 @@ publish.workspace = true
 
 [dependencies]
 wm-kernel = { path = "../kernel" }
-wm-computer = { path = "../computer" }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 

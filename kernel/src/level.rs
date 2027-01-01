@@ -6,7 +6,7 @@
 //! do: a wheel to leave at a reading or to bring round, or one tape that
 //! leaves it there wherever it began. A session is one sitting at it.
 
-use crate::machine::{Dest, Dir, Event, HopperId, InputId, Kind, Machine, WheelId};
+use crate::machine::{Dest, Dir, Event, HopperId, InputId, Machine, WheelId};
 
 /// What has been done to a machine since it was fresh, as far as any goal
 /// cares.
@@ -14,9 +14,6 @@ use crate::machine::{Dest, Dir, Event, HopperId, InputId, Kind, Machine, WheelId
 pub struct Tally {
     /// How many tokens each hopper has released.
     dropped: Vec<u32>,
-    /// For each kind of token, how many more have gone in at a slot than a
-    /// chute has let back out.
-    pocket: Vec<i64>,
     /// Where each wheel rests.
     reads: Vec<u8>,
     /// For each hopper, how many more tokens it holds than it did.
@@ -28,7 +25,6 @@ impl Tally {
     pub fn new(machine: &Machine) -> Self {
         Tally {
             dropped: vec![0; machine.hoppers.len()],
-            pocket: vec![0; machine.kinds.len()],
             reads: machine.wheels.iter().map(|w| w.pos).collect(),
             gained: vec![0; machine.hoppers.len()],
         }
@@ -42,12 +38,6 @@ impl Tally {
                     self.gained[hopper.0] -= 1;
                 }
                 Event::Click { wheel, to, .. } => self.reads[wheel.0] = to,
-                Event::Insert { kind, .. } => self.pocket[kind.0] += 1,
-                Event::Fall {
-                    kind,
-                    to: Dest::Out,
-                    ..
-                } => self.pocket[kind.0] -= 1,
                 Event::Fall {
                     to: Dest::Hopper(hopper),
                     ..
@@ -72,12 +62,6 @@ impl Tally {
     /// than nothing when it has given more than it got.
     pub fn gained(&self, hopper: HopperId) -> i64 {
         self.gained[hopper.0]
-    }
-
-    /// How many more tokens of this kind have been put in than have come
-    /// back. Less than nothing when the machine has given more than it got.
-    pub fn out_of_pocket(&self, kind: Kind) -> i64 {
-        self.pocket[kind.0]
     }
 }
 
@@ -179,8 +163,6 @@ pub struct Level {
     /// it to be found out.
     pub parts: &'static [(&'static str, &'static str)],
     pub orders: Vec<Order>,
-    /// The kind of token that is money. The rest are worth nothing.
-    pub money: Kind,
     pub machine: Machine,
     /// Every state an `Always` has to work from, the machine as built first.
     /// Empty if the level has no such order.
@@ -334,13 +316,6 @@ impl Session {
         }
     }
 
-    /// How much money this attempt has put in and not had back, at the
-    /// machine the player is looking at. Less than nothing when the machine
-    /// has given more than it got.
-    pub fn out_of_pocket(&self) -> i64 {
-        self.runs[self.watched].1.out_of_pocket(self.level.money)
-    }
-
     /// For an order that is one tape to be worked from every start: which of
     /// them the tape so far leaves as the order wants. Empty for any other.
     pub fn cases(&self, order: usize) -> Vec<bool> {
@@ -375,6 +350,7 @@ pub(crate) const SEARCH_DEPTH: usize = 16;
 /// the level has. `None` if nothing of [`SEARCH_DEPTH`] inputs or fewer does.
 #[cfg(test)]
 pub(crate) fn shortest(level: &Level, order: usize) -> Option<Vec<InputId>> {
+    use crate::machine::Kind;
     use std::collections::{HashSet, VecDeque};
 
     let goal = &level.orders[order].goal;

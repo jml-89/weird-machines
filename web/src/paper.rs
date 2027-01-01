@@ -2,9 +2,8 @@
 //! is for and what that promises; turned over, it has a row to tick for each
 //! thing to be done against it. A thing to be done from several starts has a
 //! box for each start under its row, which shows how the tape so far does
-//! from there and can be picked to watch it. It is the same sheet whatever
-//! the machine is made of; only its wording and its colours are the
-//! scenario's.
+//! from there and can be picked to watch it. It knows no machine: its wording
+//! and its colours are handed to it.
 
 use crate::font::ADVANCE;
 use crate::gfx::{alpha, rgb, Gfx, Rgba};
@@ -27,11 +26,9 @@ pub const TURN_KEY: char = 'T';
 
 /// What a sheet says.
 pub struct Sheet<'a> {
-    /// What kind of sheet it is: a manual, a spec.
+    /// What kind of sheet it is: a manual.
     pub heading: &'a str,
     pub title: &'a str,
-    /// What the machine says it does, a paragraph at a time.
-    pub text: &'a [&'a str],
     /// Its parts, and what each is for: a name and a sentence or two.
     pub parts: &'a [(&'a str, &'a str)],
     /// What that promises. They are numbered on the front, and each has a
@@ -318,10 +315,6 @@ fn front(sheet: &Sheet, skin: Skin, (scale, cols, line): (f32, usize, f32)) -> F
     let x = PAPER_X;
     let gap = line * 0.4;
     let wide = |chars: usize| chars as f32 * ADVANCE * scale;
-    for paragraph in sheet.text {
-        face.end += gap;
-        face.run(x, cols, (scale, line), skin.ink, paragraph);
-    }
 
     // Each part's name stands in a column of its own, and what it is for
     // hangs beside it.
@@ -508,7 +501,6 @@ pub mod tests {
         let sheet = Sheet {
             heading: "MANUAL",
             title: "A MACHINE",
-            text: &["IT VENDS."],
             parts: &[("COIN", "MONEY."), ("LEVER", "REFUND.")],
             claims: vec!["IT NEVER LOSES."],
             tasks: vec![
@@ -534,7 +526,7 @@ pub mod tests {
         check(&paper, "A MACHINE", 3, "CCK");
         let has = |side: &Face, text: &str| side.lines.iter().any(|l| l.text == text);
         let [front, back] = &paper.sides;
-        for text in ["IT VENDS.", "COIN", "REFUND.", "1.", "IT NEVER LOSES."] {
+        for text in ["COIN", "REFUND.", "1.", "IT NEVER LOSES."] {
             assert!(has(front, text), "{text}");
         }
         assert!(!has(front, "A COIN BACK.") && !has(back, "REFUND."));

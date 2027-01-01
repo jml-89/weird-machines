@@ -61,7 +61,6 @@ mod tests {
                 c.holds.iter().for_each(|&k| kind(k));
             }
             assert!(!level.orders.is_empty(), "{t}: nothing to do");
-            kind(level.money);
             // The guarantee comes first, and every start is the machine as
             // built with its wheels, hoppers and chutes left otherwise.
             let claims = level.orders.iter().take_while(|o| o.goal.is_claim());

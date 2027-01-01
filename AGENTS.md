@@ -14,18 +14,11 @@ current: update it in the same change that makes it wrong.
   an audio context, and nothing else. If logic is growing in TypeScript, it
   belongs in Rust.
 
-- A second browser-free crate, `wm-computer`, holds a second, separate engine:
-  chips that own registers and stores and a few rules each, and reach each
-  other only over queues and signal lines (`device.rs`). It has its own
-  programs (`wm_computer::programs()`; one so far, ACC-13 in `acc13.rs`) and
-  the same kinds of test of them as the kernel has of levels. It shares no code
-  with the kernel and is not a retelling of it: do not mirror a change from one
-  into the other.
+Dependencies point one way: web crate → kernel. Never the reverse.
 
-Dependencies point one way: web crate → kernel and computer. Never the reverse.
-
-Layout: `kernel/` is the kernel (`wm-kernel`), `computer/` is `wm-computer`,
-`web/` is the web crate (`wm-web`) with its `index.html`. `Trunk.toml` at the root points Trunk at it, so run `trunk`
+Layout: `kernel/` is the kernel (`wm-kernel`), `web/` is the web crate
+(`wm-web`) with its `index.html`. `Trunk.toml` at the root points Trunk at it,
+so run `trunk`
 from the root. There is no TypeScript yet: Trunk loads the module and the wasm
 entry point finds the canvas and opens the audio context itself.
 
@@ -52,14 +45,16 @@ a computer is in the machine and how much is still in the player's hand:
 5. a **program as data**: the running program writes the store it runs from.
 
 Three and on are not built. Build the next rung as the last machine with one
-honest part more; do not add mechanism that no rung needs. A level that works
-only because a part falls short of its own line in the manual is a broken
-machine, not a weird one, and has no place in the game: Vendors No. 1 and
-No. 13 were such and were taken out. Nor does a level ask the player to get
-money or goods out of a machine. What is asked is computation.
+honest part more; do not add mechanism that no rung needs, and take out what
+no level uses. A level that works only because a part falls short of its own
+line in the manual is a broken machine, not a weird one, and has no place in
+the game. Nor does a level ask the player to get money or goods out of a
+machine, or to beat a price. What is asked is computation. Vendors No. 1 and
+No. 13 and the ACC-13 (a second engine, of chips and a bus) were built before
+this was settled and were taken out.
 
-A level (`level.rs`) is a machine, its manual, the kind of token that is its
-money, and its orders, each with a `Goal` the kernel can judge. The manual is
+A level (`level.rs`) is a machine, its manual, and its orders, each with a
+`Goal` the kernel can judge. The manual is
 a table of parts: a name and a short, firm statement of what the part is for.
 It states what the machine is meant to uphold, never how it goes about it;
 the mechanism is for the player to find out from the cutaway. Do not put a
@@ -72,9 +67,8 @@ bookkeeping: a `Read` is a reading to leave it at, a `Round` is to send it on
 from its last figure, and an `Always` is a `Read` by one tape from every one
 of the level's `starts`. A session works the tape on the machine from every
 start at once; the player looks at one of them, and every order but an
-`Always` is judged on the first, the machine as built. It also keeps what the
-player is out of pocket, money put in at a slot less money that has come back
-out of a chute, which the view shows and no goal reckons.
+`Always` is judged on the first, the machine as built. Nothing reckons money:
+nobody is asked what they paid or what they got back.
 
 Each level has a module of its own and a place in `wm_kernel::levels()`.
 There are two. Gumball Vendor No. 2 (`gumball2.rs`) is the register: a coin
@@ -91,47 +85,33 @@ the ladder the mend is the bookkeeping made whole, and there is a test that
 the part the rung turns on is what does it. A session keeps the shortest tape
 that has done each order; those outlast a reset.
 
-A program (`computer/src/program.rs`) is the same for a device: its spec sheet,
-the price the spec names, and challenges, the first of them its guarantee. ACC-13
-is a keyer and a core on a six-word bus; its flaw is that orders travel in-band
-as pairs of words and a full bus cuts a pair in half. Its tests pin a shortest
-tape for every challenge, show the guarantee holds while no word is lost to a
-full bus, and show a mended unit that nothing breaks.
-
-Few machines have been built on either engine. Expect a new one to need new
-parts, in the engine and in its view, and say so in the change that adds them
-rather than describing either as general. Work goes into the kernel's levels
-first: `wm-computer` is parked until the ladder has been climbed there.
+Few machines have been built. Expect a new one to need new parts, in the
+engine and in its view, and say so in the change that adds them rather than
+describing either as general.
 
 The view (`web/src/view.rs`) draws a machine cut away, from its table. It
-knows no level by name, but it has room for only one shape of machine, given
-at the end of this paragraph. The wheel whose coming round lets a chute's token fall
-is drawn as a feeder at the tube's foot, the wheel whose pawls choose where it
-falls as a flap under that, and any other as a dial on a rack. What answers the globe giving
-nothing is a feeler in its pipe. Every linkage
-that moves something is a rod from what works it to what it moves, and lights
-when the kernel says it worked. An input that puts a token in a chute is drawn
-as a slot; otherwise only its name (`COIN`, `KNOB`, anything else is a lever)
-picks how its control is drawn, and its name's first letter is its key. The view has room for two slots, one chute with
-one hopper fed by it, three dials and that one feeler; its tests fail a machine
-that needs more.
-It draws the machine it is handed, which for a level with several starts is
-the one the session says is being looked at. No level yet has a second slot, a
-feeder, a flap or more than one dial: the view's tests of those are run on
-`web/src/fixture.rs`, a machine that is in no level and is compiled only for
-tests. Take a part from there when a rung needs it; do not make a level of it.
+knows no level by name, but it has room for only one shape of machine: one
+slot, one chute with one hopper fed by it and a lift back up, one dial, a knob,
+a lever, and one feeler in the globe's pipe for what answers its giving
+nothing. Its tests fail a machine that needs more. Every linkage that moves
+something is a rod from what works it to what it moves, and lights when the
+kernel says it worked. An input that puts a token in a chute is drawn as a
+slot; otherwise only its name (`COIN`, `KNOB`, anything else is a lever) picks
+how its control is drawn, and its name's first letter is its key. It draws the
+machine it is handed, which for a level with several starts is the one the
+session says is being looked at.
 
-The web crate opens on a menu (`menu.rs`) with a card for every level and every
-program; `scenario.rs` is the one place that knows there are two kinds. M or
-Escape leads back from either, so no control may take the key M or sit under
-`menu::BACK`. A program is shown by `console.rs` as a front panel: a box for
-each chip with lamps for its registers, its rules written out and a counter for
-each of its stores; between the first chip and the second the bus's cells and a
-lamp for each signal line; and under them what the last press put out. A rule
-lights when it fires and shows red when a guard stops it. The panel has room
-for two chips and one queue; its tests fail a device that needs more. Both
-views put the same sheet beside the machine (`paper.rs`). Its front says what
-the machine is for: text, a table of parts, and the guarantee, numbered. Turned
+The engine (`machine.rs`) can do more than any level asks of it or the view
+can show: a linkage worked by a wheel coming round, by what leaves a chute or
+lands in the tray, or by a chute running dry, and tokens of more than one
+kind. Expect the next rung to need new parts in the view, and say so in the
+change that adds them.
+
+The web crate opens on a menu (`menu.rs`) with a card for every level;
+`scenario.rs` is a sitting at one, the session and its view. M or Escape leads
+back, so no control may take the key M or sit under `menu::BACK`. The view
+puts a sheet beside the machine (`paper.rs`). Its front says what the machine
+is for: a table of parts, and the guarantee, numbered. Turned
 over (T, or its button; `paper::TURN_KEY` is no control's key either) it has a
 row to tick for each promise and each thing to do, those of a kind together
 under a brief. A row that is to be done from every start has a box for each

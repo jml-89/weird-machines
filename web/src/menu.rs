@@ -30,8 +30,6 @@ pub const BACK: (f32, f32, f32, f32) = (30.0, 22.0, 104.0, 30.0);
 /// What the menu says of one scenario.
 pub struct Card<'a> {
     pub title: &'a str,
-    /// What it is made of, in a word.
-    pub kind: &'a str,
     pub blurb: &'a str,
     /// How many of the things to be done against it have been, and how
     /// many there are.
@@ -112,8 +110,6 @@ pub fn draw(g: &mut Gfx, cards: &[Card]) {
         g.text_centred(x + 46.0, y + 22.0, 5.0, INK, &(i + 1).to_string());
 
         g.text(x + TEXT_X, y + 10.0, 3.0, CREAM, card.title);
-        let kind_w = Gfx::text_width(card.kind, 2.0);
-        g.text(x + w - 20.0 - kind_w, y + 14.0, 2.0, BRASS, card.kind);
         g.text(x + TEXT_X, y + 40.0, 1.5, SOFT, card.blurb);
         let all = card.done == card.of;
         let colour = match card.done {
@@ -170,13 +166,12 @@ pub mod tests {
             let t = card.title;
             let (_, y, w, h) = card_rect(i);
             assert!(y + h <= STAGE_H - 20.0, "{t}: off the stage");
-            let kind = Gfx::text_width(card.kind, 2.0);
             let title = Gfx::text_width(t, 3.0);
-            assert!(TEXT_X + title + 20.0 <= w - 20.0 - kind, "{t}: its name");
+            assert!(TEXT_X + title <= w - 20.0, "{t}: its name");
             let blurb = Gfx::text_width(card.blurb, 1.5);
             assert!(TEXT_X + blurb <= w - 20.0, "{t}: {}", card.blurb);
             assert!(card.of > 0 && card.done <= card.of, "{t}");
-            let text = [t, card.kind, card.blurb, &progress(card)];
+            let text = [t, card.blurb, &progress(card)];
             for c in text.iter().flat_map(|s| s.chars()) {
                 assert!(c == ' ' || crate::font::glyph(c) != block, "{t}: no {c:?}");
             }
