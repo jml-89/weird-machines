@@ -14,23 +14,21 @@ A machine is made of wheels, hoppers, chutes and linkages, and obeys four laws:
    lets the first one go without knowing what it is. A linkage can feel what it
    was only once it has left.
 
-There are four machines so far. Each comes with an operator's manual, which is
-true, and with orders: things the manual says cannot be done.
+There is one machine, **Gumball Vendor No. 13**: a vendor that gives your money
+back. It comes with an operator's manual, which is true, and with orders: things
+the manual says cannot be done.
 
-1. **Gumball Vendor No. 10.** One wheel, one pawl.
-2. **Gumball Vendor No. 11.** No. 10 with both its faults mended, by a second
-   pawl and a tens wheel to take the carry. The two mends do not agree.
-3. **Gumball Vendor No. 12.** A vendor that serves itself: one pull sets a crank
-   turning, and a cam steps it through its jobs. The cam shares a shaft with the
-   credit wheels, so what one pull does is decided by where the wheels were
-   left. The inputs that leave them there are a program, and its orders are
-   outputs to write programs for.
-4. **Gumball Vendor No. 13.** A vendor that gives your money back. Coins and
-   slugs wait in an escrow until the knob is turned, and a flap under it is
-   meant to throw the slugs out. The flap learns what a token is after the
-   token has fallen, so it throws out whatever came next. What waits in the
-   escrow is a program, run a token at a time, and the till cannot tell the
-   slugs it was fed from coins.
+Coins and slugs wait in an escrow until the knob is turned, and a flap under it
+is meant to throw the slugs out. The flap learns what a token is after the token
+has fallen, so it throws out whatever came next. A coin thrown out has already
+been counted, and a token turned away voids the count: the till passes a coin
+back up into the escrow to be let out. That coin is counted on its way out in
+its turn. So what waits in the escrow is a program, run a token at a time, and
+one of its instructions writes to the end of it while it runs: a loop, with the
+till for its counter. And the till cannot tell the slugs it was fed from coins.
+
+The machine is drawn cut away. Every linkage in it is a rod from what works it
+to what it moves, and a rod lights when its linkage works.
 
 ## Layout
 

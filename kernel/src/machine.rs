@@ -23,14 +23,14 @@ pub struct ChuteId(pub usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Kind(pub usize);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Dir {
     Forward,
     Back,
 }
 
 /// A ring of `size` positions, resting at `pos`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Wheel {
     pub name: &'static str,
     pub size: u8,
@@ -39,7 +39,7 @@ pub struct Wheel {
 
 /// A store of identical tokens that can only be released one at a time. A
 /// token that falls into one is from then on like every other in it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Hopper {
     pub name: &'static str,
     pub count: u32,
@@ -48,7 +48,7 @@ pub struct Hopper {
 /// A tube that keeps its tokens, and what each one is, in the order they came.
 /// Only the first in can leave. The chute lets it go without knowing what it
 /// is: a linkage can feel that only once it has left.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Chute {
     pub name: &'static str,
     /// How many tokens it has room for.
@@ -66,13 +66,13 @@ pub enum Dest {
 }
 
 /// One position of one wheel: all a pawl can sense.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Notch {
     pub wheel: WheelId,
     pub at: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Trigger {
     /// The player worked this input.
     Input(InputId),
@@ -86,7 +86,7 @@ pub enum Trigger {
     Dry { chute: ChuteId },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Effect {
     Nudge {
         wheel: WheelId,
@@ -106,11 +106,18 @@ pub enum Effect {
         chute: ChuteId,
         to: Dest,
     },
+    /// Take a token out of the hopper and put it in at the back of the chute.
+    /// The hopper cannot say what it was, so it goes in as `kind`.
+    Pass {
+        hopper: HopperId,
+        chute: ChuteId,
+        kind: Kind,
+    },
 }
 
 /// When `trigger` happens, and no pawl in `pawls` sits in its notch, apply
 /// `effects` in order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Linkage {
     pub trigger: Trigger,
     pub pawls: Vec<Notch>,
@@ -123,8 +130,14 @@ pub enum Event {
     Input {
         input: InputId,
     },
-    /// A pawl sat in this notch and stopped a linkage.
+    /// This linkage's trigger came and no pawl objected. What it did
+    /// follows. `linkage` is its place in the machine's table.
+    Worked {
+        linkage: usize,
+    },
+    /// A pawl sat in this notch and stopped this linkage.
     Blocked {
+        linkage: usize,
         notch: Notch,
     },
     Click {
@@ -165,11 +178,18 @@ pub enum Event {
     Dry {
         chute: ChuteId,
     },
+    /// The hopper gave a token up into the chute, as one of this kind.
+    Pass {
+        hopper: HopperId,
+        chute: ChuteId,
+        kind: Kind,
+        remaining: u32,
+    },
     /// The cascade did not settle within [`JAM_LIMIT`] moves and was stopped.
     Jam,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Machine {
     pub wheels: Vec<Wheel>,
     pub hoppers: Vec<Hopper>,
@@ -206,9 +226,10 @@ impl Machine {
                     continue;
                 }
                 if let Some(notch) = self.blocking_pawl(i) {
-                    events.push(Event::Blocked { notch });
+                    events.push(Event::Blocked { linkage: i, notch });
                     continue;
                 }
+                events.push(Event::Worked { linkage: i });
                 for e in 0..self.linkages[i].effects.len() {
                     match self.linkages[i].effects[e] {
                         Effect::Nudge {
@@ -265,6 +286,28 @@ impl Machine {
                                     events.push(Event::Dry { chute });
                                     pending.push_back(Trigger::Dry { chute });
                                 }
+                            }
+                        }
+                        Effect::Pass {
+                            hopper,
+                            chute,
+                            kind,
+                        } => {
+                            let h = &mut self.hoppers[hopper.0];
+                            let c = &mut self.chutes[chute.0];
+                            if h.count == 0 {
+                                events.push(Event::Empty { hopper });
+                            } else if c.holds.len() == c.room {
+                                events.push(Event::Refused { chute, kind });
+                            } else {
+                                h.count -= 1;
+                                c.holds.push_back(kind);
+                                events.push(Event::Pass {
+                                    hopper,
+                                    chute,
+                                    kind,
+                                    remaining: h.count,
+                                });
                             }
                         }
                     }
@@ -363,6 +406,7 @@ mod tests {
             events,
             vec![
                 Event::Input { input: InputId(0) },
+                Event::Worked { linkage: 0 },
                 Event::Click {
                     wheel: WheelId(0),
                     dir: Dir::Forward,
@@ -373,6 +417,7 @@ mod tests {
                     wheel: WheelId(0),
                     dir: Dir::Forward
                 },
+                Event::Worked { linkage: 1 },
                 Event::Click {
                     wheel: WheelId(1),
                     dir: Dir::Forward,
@@ -428,7 +473,11 @@ mod tests {
         // Had the wrap been answered at once, b would have been at 0, the
         // pawl clear, and b nudged twice.
         assert_eq!(m.wheels[1].pos, 1);
-        assert_eq!(events.last(), Some(&Event::Blocked { notch: guard }));
+        let blocked = Event::Blocked {
+            linkage: 1,
+            notch: guard,
+        };
+        assert_eq!(events.last(), Some(&blocked));
     }
 
     #[test]
@@ -568,6 +617,46 @@ mod tests {
         assert_eq!(m.wheels[2].pos, 0);
         assert!(m.press(InputId(3)).contains(&Event::Dry { chute: TUBE }));
         assert_eq!(m.wheels[2].pos, 1);
+    }
+
+    /// What falls into the box comes back up the tube as a plain token,
+    /// whatever it was, and goes in behind what already waits.
+    #[test]
+    fn a_hopper_passes_up_what_it_cannot_tell_apart() {
+        let mut m = tube();
+        m.inputs.push("up");
+        m.linkages.push(Linkage {
+            trigger: Trigger::Input(InputId(4)),
+            pawls: vec![],
+            effects: vec![Effect::Pass {
+                hopper: BOX,
+                chute: TUBE,
+                kind: PLAIN,
+            }],
+        });
+        assert_eq!(
+            m.press(InputId(4)).last(),
+            Some(&Event::Empty { hopper: BOX })
+        );
+        m.press(InputId(1));
+        m.press(InputId(2));
+        m.press(InputId(1));
+        let passed = Event::Pass {
+            hopper: BOX,
+            chute: TUBE,
+            kind: PLAIN,
+            remaining: 0,
+        };
+        assert_eq!(m.press(InputId(4)).last(), Some(&passed));
+        assert_eq!(m.chutes[0].holds, [ODD, PLAIN]);
+        // With the tube full the token stays where it was.
+        m.hoppers[0].count = 1;
+        let refused = Event::Refused {
+            chute: TUBE,
+            kind: PLAIN,
+        };
+        assert_eq!(m.press(InputId(4)).last(), Some(&refused));
+        assert_eq!(m.hoppers[0].count, 1);
     }
 
     #[test]

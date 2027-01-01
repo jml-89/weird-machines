@@ -10,6 +10,8 @@ pub enum Sound {
     Slug,
     /// A token falling into a box inside the machine.
     Keep,
+    /// A token going back up out of a box into the chute.
+    Lift,
     Tick(Dir),
     /// A wheel went past its end. Deliberately the one sound that is off-key.
     Wrap,
@@ -18,7 +20,6 @@ pub enum Sound {
     Hollow,
     Jam,
     Falsified,
-    Upheld,
 }
 
 /// One enveloped oscillator: glide from `from` Hz to `to` Hz over `dur`
@@ -72,6 +73,10 @@ impl Audio {
                 tone(Sine, 1760.0, 1320.0, 0.0, 0.08, 0.08),
                 tone(Sine, 140.0, 90.0, 0.06, 0.1, 0.2),
             ],
+            Sound::Lift => vec![
+                tone(Sine, 90.0, 140.0, 0.0, 0.08, 0.16),
+                tone(Sine, 660.0, 1320.0, 0.04, 0.16, 0.08),
+            ],
             Sound::Tick(Dir::Forward) => vec![tone(Square, 1500.0, 700.0, 0.0, 0.035, 0.07)],
             Sound::Tick(Dir::Back) => vec![tone(Square, 950.0, 420.0, 0.0, 0.04, 0.07)],
             // A tritone over a low buzz.
@@ -95,10 +100,6 @@ impl Audio {
                 .enumerate()
                 .map(|(i, f)| tone(Triangle, f, f, i as f64 * 0.09, 0.35, 0.14))
                 .collect(),
-            Sound::Upheld => vec![
-                tone(Triangle, 392.0, 392.0, 0.0, 0.3, 0.12),
-                tone(Triangle, 329.63, 329.63, 0.2, 0.45, 0.12),
-            ],
         };
         if let Some(ctx) = &self.ctx {
             for t in tones {

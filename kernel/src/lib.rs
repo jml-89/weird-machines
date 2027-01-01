@@ -13,14 +13,11 @@
 //!    and lets the first one go without knowing what it is. A linkage can
 //!    feel what it was only once it has left.
 
-pub mod gumball;
-pub mod gumball11;
-pub mod gumball12;
 pub mod gumball13;
 pub mod level;
 pub mod machine;
 
-pub use level::{runs, Cost, Goal, Item, Level, Order, Run, Session, Tally, Verdict};
+pub use level::{runs, Goal, Item, Level, Order, Run, Session, Tally, Verdict};
 pub use machine::{
     Chute, ChuteId, Dest, Dir, Effect, Event, Hopper, HopperId, InputId, Kind, Linkage, Machine,
     Notch, Trigger, Wheel, WheelId,
@@ -28,12 +25,7 @@ pub use machine::{
 
 /// Every machine in the game, in the order the player meets them.
 pub fn levels() -> Vec<Level> {
-    vec![
-        gumball::level(),
-        gumball11::level(),
-        gumball12::level(),
-        gumball13::level(),
-    ]
+    vec![gumball13::level()]
 }
 
 /// What must be true of every machine, whichever it is. A new level that
@@ -63,18 +55,13 @@ mod tests {
                 c.holds.iter().for_each(|&k| kind(k));
             }
             assert!(!level.orders.is_empty(), "{t}: nothing to do");
+            kind(level.money);
             for order in &level.orders {
                 let o = order.text;
-                match order.goal.cost() {
-                    Cost::Worked(input) => assert!(input.0 < m.inputs.len(), "{t}: {o}"),
-                    Cost::Kept { kind: k, hopper: h } => {
-                        kind(k);
-                        hopper(h);
-                    }
-                }
                 match &order.goal {
-                    Goal::Empty { hopper: h, .. } | Goal::Price { hopper: h, .. } => hopper(*h),
-                    Goal::Pull { input, runs, .. } => {
+                    Goal::Price { hopper: h, .. } => hopper(*h),
+                    Goal::Profit => {}
+                    Goal::Pull { input, runs } => {
                         assert!(input.0 < m.inputs.len(), "{t}: {o}");
                         assert!(runs.iter().all(|r| r.count > 0), "{t}: {o}");
                         for run in runs {
@@ -116,6 +103,15 @@ mod tests {
                             chute(c);
                             dest(to);
                         }
+                        Effect::Pass {
+                            hopper: h,
+                            chute: c,
+                            kind: k,
+                        } => {
+                            hopper(h);
+                            chute(c);
+                            kind(k);
+                        }
                     }
                 }
             }
@@ -131,15 +127,19 @@ mod tests {
     }
 
     /// Nothing the player can do, from anywhere they can get to, jams one.
-    /// Only the wheels and chutes need telling apart: a hopper never moves a
-    /// wheel, so what it holds cannot change whether a cascade settles.
+    /// A hopper matters to a cascade only through what it can still give, so
+    /// two machines are told apart by their wheels, their chutes and what
+    /// each hopper holds up to `PLENTY`. A cascade may run once for each token
+    /// a hopper gives up, so this says nothing of hoppers holding hundreds.
     #[test]
     fn no_machine_can_be_jammed() {
+        const PLENTY: u32 = 24;
         for level in levels() {
             let key = |m: &Machine| {
                 let wheels: Vec<u8> = m.wheels.iter().map(|w| w.pos).collect();
                 let chutes: Vec<_> = m.chutes.iter().map(|c| c.holds.clone()).collect();
-                (wheels, chutes)
+                let hoppers: Vec<u32> = m.hoppers.iter().map(|h| h.count.min(PLENTY)).collect();
+                (wheels, chutes, hoppers)
             };
             let mut seen = HashSet::new();
             let mut todo = vec![level.machine.clone()];
@@ -162,14 +162,19 @@ mod tests {
     fn every_order_can_be_done() {
         for l in levels() {
             for (i, order) in l.orders.iter().enumerate() {
-                let (cost, tape) =
-                    level::cheapest(&l, i).unwrap_or_else(|| panic!("{}: {}", l.title, order.text));
+                let tape =
+                    level::shortest(&l, i).unwrap_or_else(|| panic!("{}: {}", l.title, order.text));
                 let mut s = Session::new(l.clone());
                 for input in tape {
                     s.press(input);
                 }
-                let done = Verdict::Falsified { cost };
-                assert_eq!(s.verdict(i), done, "{}: {}", l.title, order.text);
+                assert_eq!(
+                    s.verdict(i),
+                    Verdict::Falsified,
+                    "{}: {}",
+                    l.title,
+                    order.text
+                );
             }
         }
     }

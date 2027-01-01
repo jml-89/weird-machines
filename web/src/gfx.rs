@@ -211,6 +211,25 @@ impl Gfx {
         self.poly(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h)], col);
     }
 
+    /// A straight bar of this width from `a` to `b`.
+    pub fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, col: Rgba) {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len = dx.hypot(dy);
+        if len == 0.0 {
+            return;
+        }
+        let (nx, ny) = (-dy / len * width / 2.0, dx / len * width / 2.0);
+        self.poly(
+            &[
+                (a.0 + nx, a.1 + ny),
+                (b.0 + nx, b.1 + ny),
+                (b.0 - nx, b.1 - ny),
+                (a.0 - nx, a.1 - ny),
+            ],
+            col,
+        );
+    }
+
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, col: Rgba) {
         let points: Vec<_> = (0..ARC_STEPS)
             .map(|i| {
