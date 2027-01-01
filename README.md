@@ -2,7 +2,7 @@
 
 A game about mechanical machines that do more than their makers intended.
 
-A machine is made of wheels, hoppers and linkages, and obeys three laws:
+A machine is made of wheels, hoppers, chutes and linkages, and obeys four laws:
 
 1. **Wheels wrap.** A wheel has a fixed number of positions; going past either
    end comes back round.
@@ -10,8 +10,11 @@ A machine is made of wheels, hoppers and linkages, and obeys three laws:
    compare, and it cannot sense a range.
 3. **Linkages are conditional nudges.** When something happens, and no pawl
    objects, wheels are nudged. Nudges cascade.
+4. **Chutes are blind.** A chute keeps its tokens in the order they came and
+   lets the first one go without knowing what it is. A linkage can feel what it
+   was only once it has left.
 
-There are three machines so far. Each comes with an operator's manual, which is
+There are four machines so far. Each comes with an operator's manual, which is
 true, and with orders: things the manual says cannot be done.
 
 1. **Gumball Vendor No. 10.** One wheel, one pawl.
@@ -22,6 +25,12 @@ true, and with orders: things the manual says cannot be done.
    credit wheels, so what one pull does is decided by where the wheels were
    left. The inputs that leave them there are a program, and its orders are
    outputs to write programs for.
+4. **Gumball Vendor No. 13.** A vendor that gives your money back. Coins and
+   slugs wait in an escrow until the knob is turned, and a flap under it is
+   meant to throw the slugs out. The flap learns what a token is after the
+   token has fallen, so it throws out whatever came next. What waits in the
+   escrow is a program, run a token at a time, and the till cannot tell the
+   slugs it was fed from coins.
 
 ## Layout
 

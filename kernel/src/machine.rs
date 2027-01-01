@@ -1,9 +1,10 @@
-//! Wheels, hoppers and linkages, and the one function that moves them.
+//! Wheels, hoppers, chutes and linkages, and the one function that moves them.
 
 use std::collections::VecDeque;
 
-/// Clicks one input may cause before the mechanism is declared jammed. A
-/// linkage table can describe a cascade that never settles; this bounds it.
+/// Clicks and falls one input may cause before the mechanism is declared
+/// jammed. A linkage table can describe a cascade that never settles; this
+/// bounds it.
 pub const JAM_LIMIT: u32 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -14,6 +15,13 @@ pub struct HopperId(pub usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InputId(pub usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ChuteId(pub usize);
+
+/// What a token is: its place among the machine's `kinds`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Kind(pub usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
@@ -29,11 +37,32 @@ pub struct Wheel {
     pub pos: u8,
 }
 
-/// A store of identical tokens that can only be released one at a time.
+/// A store of identical tokens that can only be released one at a time. A
+/// token that falls into one is from then on like every other in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hopper {
     pub name: &'static str,
     pub count: u32,
+}
+
+/// A tube that keeps its tokens, and what each one is, in the order they came.
+/// Only the first in can leave. The chute lets it go without knowing what it
+/// is: a linkage can feel that only once it has left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chute {
+    pub name: &'static str,
+    /// How many tokens it has room for.
+    pub room: usize,
+    /// What waits in it, the first in at the front.
+    pub holds: VecDeque<Kind>,
+}
+
+/// Where a token that leaves a chute lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Dest {
+    Hopper(HopperId),
+    /// Out of the machine, and back to whoever is standing at it.
+    Out,
 }
 
 /// One position of one wheel: all a pawl can sense.
@@ -49,6 +78,12 @@ pub enum Trigger {
     Input(InputId),
     /// This wheel passed its end going this way.
     Wrap { wheel: WheelId, dir: Dir },
+    /// A token of this kind left this chute.
+    Leaves { chute: ChuteId, kind: Kind },
+    /// A token out of a chute landed here. What it was cannot be felt.
+    Lands { at: Dest },
+    /// This chute was asked for a token and had none.
+    Dry { chute: ChuteId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +95,16 @@ pub enum Effect {
     },
     Release {
         hopper: HopperId,
+    },
+    /// Put a token of this kind in at the back of the chute.
+    Insert {
+        chute: ChuteId,
+        kind: Kind,
+    },
+    /// Let the chute's first token fall to `to`.
+    Fall {
+        chute: ChuteId,
+        to: Dest,
     },
 }
 
@@ -100,7 +145,27 @@ pub enum Event {
     Empty {
         hopper: HopperId,
     },
-    /// The cascade did not settle within [`JAM_LIMIT`] clicks and was stopped.
+    /// A token went into this chute.
+    Insert {
+        chute: ChuteId,
+        kind: Kind,
+    },
+    /// The chute was full, and the token came straight back.
+    Refused {
+        chute: ChuteId,
+        kind: Kind,
+    },
+    /// The chute's first token left it and landed at `to`.
+    Fall {
+        chute: ChuteId,
+        kind: Kind,
+        to: Dest,
+    },
+    /// A token was called for, and the chute had none.
+    Dry {
+        chute: ChuteId,
+    },
+    /// The cascade did not settle within [`JAM_LIMIT`] moves and was stopped.
     Jam,
 }
 
@@ -108,6 +173,9 @@ pub enum Event {
 pub struct Machine {
     pub wheels: Vec<Wheel>,
     pub hoppers: Vec<Hopper>,
+    pub chutes: Vec<Chute>,
+    /// The name of each kind of token a chute can hold.
+    pub kinds: Vec<&'static str>,
     pub inputs: Vec<&'static str>,
     pub linkages: Vec<Linkage>,
 }
@@ -121,11 +189,16 @@ impl Machine {
         &self.hoppers[id.0]
     }
 
+    pub fn chute(&self, id: ChuteId) -> &Chute {
+        &self.chutes[id.0]
+    }
+
     /// Work one input and let the mechanism settle.
     pub fn press(&mut self, input: InputId) -> Vec<Event> {
         let mut events = vec![Event::Input { input }];
         let mut pending = VecDeque::from([Trigger::Input(input)]);
-        let mut clicks = 0u32;
+        // Clicks and falls so far: everything that could go on for ever.
+        let mut moves = 0u32;
 
         while let Some(trigger) = pending.pop_front() {
             for i in 0..self.linkages.len() {
@@ -144,11 +217,11 @@ impl Machine {
                             clicks: n,
                         } => {
                             for _ in 0..n {
-                                if clicks == JAM_LIMIT {
+                                if moves == JAM_LIMIT {
                                     events.push(Event::Jam);
                                     return events;
                                 }
-                                clicks += 1;
+                                moves += 1;
                                 self.click(wheel, dir, &mut events, &mut pending);
                             }
                         }
@@ -162,6 +235,36 @@ impl Machine {
                                     hopper,
                                     remaining: h.count,
                                 });
+                            }
+                        }
+                        Effect::Insert { chute, kind } => {
+                            let c = &mut self.chutes[chute.0];
+                            if c.holds.len() == c.room {
+                                events.push(Event::Refused { chute, kind });
+                            } else {
+                                c.holds.push_back(kind);
+                                events.push(Event::Insert { chute, kind });
+                            }
+                        }
+                        Effect::Fall { chute, to } => {
+                            if moves == JAM_LIMIT {
+                                events.push(Event::Jam);
+                                return events;
+                            }
+                            moves += 1;
+                            match self.chutes[chute.0].holds.pop_front() {
+                                Some(kind) => {
+                                    if let Dest::Hopper(hopper) = to {
+                                        self.hoppers[hopper.0].count += 1;
+                                    }
+                                    events.push(Event::Fall { chute, kind, to });
+                                    pending.push_back(Trigger::Leaves { chute, kind });
+                                    pending.push_back(Trigger::Lands { at: to });
+                                }
+                                None => {
+                                    events.push(Event::Dry { chute });
+                                    pending.push_back(Trigger::Dry { chute });
+                                }
                             }
                         }
                     }
@@ -222,6 +325,8 @@ mod tests {
         Machine {
             wheels: vec![wheel("units", 10, units), wheel("tens", 10, tens)],
             hoppers: vec![],
+            chutes: vec![],
+            kinds: vec![],
             inputs: vec!["count"],
             linkages: vec![
                 Linkage {
@@ -300,6 +405,8 @@ mod tests {
         let mut m = Machine {
             wheels: vec![wheel("a", 2, 1), wheel("b", 10, 0)],
             hoppers: vec![],
+            chutes: vec![],
+            kinds: vec![],
             inputs: vec!["go"],
             linkages: vec![
                 Linkage {
@@ -330,6 +437,8 @@ mod tests {
         let mut m = Machine {
             wheels: vec![wheel("w", 2, 0)],
             hoppers: vec![],
+            chutes: vec![],
+            kinds: vec![],
             inputs: vec!["go"],
             linkages: vec![
                 Linkage {
@@ -362,5 +471,126 @@ mod tests {
             .filter(|e| matches!(e, Event::Click { .. }))
             .count();
         assert_eq!(clicks as u32, JAM_LIMIT);
+    }
+
+    const TUBE: ChuteId = ChuteId(0);
+    const BOX: HopperId = HopperId(0);
+    const PLAIN: Kind = Kind(0);
+    const ODD: Kind = Kind(1);
+
+    /// A tube with room for two, a box under it, and a wheel that an odd
+    /// token leaving the tube advances. Input 0 and 1 put in a plain token
+    /// and an odd one, 2 lets one fall into the box and 3 lets one out.
+    fn tube() -> Machine {
+        let on = |input, effect| Linkage {
+            trigger: Trigger::Input(InputId(input)),
+            pawls: vec![],
+            effects: vec![effect],
+        };
+        let put = |kind| Effect::Insert { chute: TUBE, kind };
+        let fall = |to| Effect::Fall { chute: TUBE, to };
+        let count = |wheel| Effect::Nudge {
+            wheel: WheelId(wheel),
+            dir: Dir::Forward,
+            clicks: 1,
+        };
+        let then = |trigger, wheel| Linkage {
+            trigger,
+            pawls: vec![],
+            effects: vec![count(wheel)],
+        };
+        Machine {
+            wheels: vec![
+                wheel("odd", 10, 0),
+                wheel("out", 10, 0),
+                wheel("dry", 10, 0),
+            ],
+            hoppers: vec![Hopper {
+                name: "box",
+                count: 0,
+            }],
+            chutes: vec![Chute {
+                name: "tube",
+                room: 2,
+                holds: VecDeque::new(),
+            }],
+            kinds: vec!["plain", "odd"],
+            inputs: vec!["plain", "odd", "keep", "back"],
+            linkages: vec![
+                on(0, put(PLAIN)),
+                on(1, put(ODD)),
+                on(2, fall(Dest::Hopper(BOX))),
+                on(3, fall(Dest::Out)),
+                then(
+                    Trigger::Leaves {
+                        chute: TUBE,
+                        kind: ODD,
+                    },
+                    0,
+                ),
+                then(Trigger::Lands { at: Dest::Out }, 1),
+                then(Trigger::Dry { chute: TUBE }, 2),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_chute_gives_up_its_tokens_in_the_order_they_came() {
+        let mut m = tube();
+        m.press(InputId(1));
+        m.press(InputId(0));
+        let fell = |kind, to| Event::Fall {
+            chute: TUBE,
+            kind,
+            to,
+        };
+        assert!(m.press(InputId(2)).contains(&fell(ODD, Dest::Hopper(BOX))));
+        assert!(m.press(InputId(3)).contains(&fell(PLAIN, Dest::Out)));
+        // The box has the odd token now, and cannot say it was odd.
+        assert_eq!(m.hoppers[0].count, 1);
+        // Felt as it left: one odd token. Felt landing outside: one token.
+        assert_eq!((m.wheels[0].pos, m.wheels[1].pos), (1, 1));
+    }
+
+    #[test]
+    fn a_full_chute_refuses_and_an_empty_one_runs_dry() {
+        let mut m = tube();
+        m.press(InputId(0));
+        m.press(InputId(0));
+        let refused = Event::Refused {
+            chute: TUBE,
+            kind: ODD,
+        };
+        assert_eq!(m.press(InputId(1)).last(), Some(&refused));
+        assert_eq!(m.chutes[0].holds, [PLAIN, PLAIN]);
+        m.press(InputId(3));
+        m.press(InputId(3));
+        assert_eq!(m.wheels[2].pos, 0);
+        assert!(m.press(InputId(3)).contains(&Event::Dry { chute: TUBE }));
+        assert_eq!(m.wheels[2].pos, 1);
+    }
+
+    #[test]
+    fn a_chute_that_is_asked_for_ever_jams() {
+        // Running dry asks again.
+        let mut m = tube();
+        m.linkages.push(Linkage {
+            trigger: Trigger::Dry { chute: TUBE },
+            pawls: vec![],
+            effects: vec![Effect::Fall {
+                chute: TUBE,
+                to: Dest::Out,
+            }],
+        });
+        m.wheels.truncate(2);
+        m.linkages.retain(|k| {
+            k.effects
+                != [Effect::Nudge {
+                    wheel: WheelId(2),
+                    dir: Dir::Forward,
+                    clicks: 1,
+                }]
+        });
+        assert_eq!(m.press(InputId(3)).last(), Some(&Event::Jam));
     }
 }
