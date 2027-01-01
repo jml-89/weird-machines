@@ -196,6 +196,10 @@ pub fn level() -> Level {
                 text: "NOBODY LEAVES WITH MORE COINS THAN THEY CAME WITH.",
                 goal: Goal::Profit,
             },
+            Order {
+                text: "ONLY COINS REACH THE TILL.",
+                goal: Goal::Only { hopper: TILL },
+            },
             turn_of_the_knob("A SLUG BACK.", &[(SLUG_BACK, 1)]),
             turn_of_the_knob("ONE COIN BACK, AND NO MORE.", &[(COIN_BACK, 1)]),
             turn_of_the_knob("A COIN BACK, THEN A GUMBALL.", &[(COIN_BACK, 1), (GUMBALL, 1)]),
@@ -412,6 +416,7 @@ mod tests {
         let mut s = Session::new(level());
         assert_eq!(run(&mut s, "SK"), "");
         assert_eq!((reads(s.machine()), till(&s)), ((OPEN, 0), 1));
+        assert_eq!(s.verdict(2), Verdict::Falsified);
         s.reset();
         assert_eq!(run(&mut s, "SSK"), "s");
         assert_eq!((reads(s.machine()), till(&s)), ((SHUT, 0), 1));
@@ -431,7 +436,7 @@ mod tests {
         assert_eq!(reads(s.machine()), (OPEN, 0));
         // So the next coin comes straight back, alone.
         assert_eq!(run(&mut s, "CK"), "c");
-        assert_eq!(s.verdict(3), Verdict::Falsified);
+        assert_eq!(s.verdict(4), Verdict::Falsified);
     }
 
     /// The loop runs for as long as the till has something to pass up, and
@@ -442,7 +447,7 @@ mod tests {
         assert_eq!(run(&mut s, "CCCCCCK"), "GGG");
         assert_eq!(run(&mut s, "SCK"), "cccccccc");
         assert_eq!((till(&s), s.out_of_pocket()), (0, -1));
-        assert_eq!(s.verdict(7), Verdict::Falsified);
+        assert_eq!(s.verdict(8), Verdict::Falsified);
         // Three gumballs were had for less than nothing.
         assert_eq!(s.verdict(0), Verdict::Falsified);
     }
@@ -459,7 +464,7 @@ mod tests {
         assert_eq!(s.out_of_pocket(), 0);
         assert_eq!(run(&mut s, "SCK"), "cG");
         assert_eq!(s.verdict(0), Verdict::Falsified);
-        assert_eq!(s.verdict(4), Verdict::Falsified);
+        assert_eq!(s.verdict(5), Verdict::Falsified);
     }
 
     /// One turn of the knob on a machine set by hand.
@@ -535,6 +540,7 @@ mod tests {
         let want = [
             "CSCK",
             "SCK",
+            "SK",
             "SSK",
             "SCKCK",
             "SCSKSCK",
@@ -558,7 +564,7 @@ mod tests {
         assert_eq!(run(&mut s, "CCSK"), "ccsG");
         assert_eq!((reads(s.machine()), till(&s)), ((SHUT, 0), 2));
         assert_eq!(s.out_of_pocket(), 0);
-        assert_eq!(s.verdict(5), Verdict::Falsified);
+        assert_eq!(s.verdict(6), Verdict::Falsified);
     }
 
     /// A loop that empties the till leaves the flap open, and a coin more in
@@ -572,7 +578,7 @@ mod tests {
         assert_eq!(run(&mut s, "L"), "");
         assert_eq!(reads(s.machine()), (SHUT, 0));
         assert_eq!(run(&mut s, "CCK"), "G");
-        assert_eq!(s.verdict(6), Verdict::Falsified);
+        assert_eq!(s.verdict(7), Verdict::Falsified);
     }
 
     #[test]
@@ -587,7 +593,9 @@ mod tests {
     /// Put the counter where the designer thought it was, counting a coin
     /// only as it falls into the till, and everything above comes to nothing:
     /// what is turned away was never counted, so there is no odd coin to
-    /// void. Nothing done to the mended machine breaks either promise.
+    /// void. Nothing done to the mended machine breaks either promise about
+    /// money. A slug still reaches the till: that is the flap's fault, and
+    /// without the count's it costs the machine nothing.
     #[test]
     fn counted_at_the_till_the_machine_keeps_its_promises() {
         let mut l = level();
@@ -604,5 +612,6 @@ mod tests {
         assert_eq!(run(&mut s, "CCK"), "G");
         assert_eq!(shortest(&l, 0), None);
         assert_eq!(shortest(&l, 1), None);
+        assert_eq!(shortest(&l, 2).map(|t| letters(&t)), Some("SK".into()));
     }
 }

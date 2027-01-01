@@ -53,6 +53,9 @@ pub struct Tally {
     /// For each kind of token, how many more have gone in at a slot than a
     /// chute has let back out.
     pocket: Vec<i64>,
+    /// For each hopper, each kind of token a chute has let fall into it.
+    /// Whether, not how many: a hopper cannot say afterwards.
+    took: Vec<Vec<bool>>,
 }
 
 impl Tally {
@@ -60,6 +63,7 @@ impl Tally {
         Tally {
             dropped: vec![0; machine.hoppers.len()],
             pocket: vec![0; machine.kinds.len()],
+            took: vec![vec![false; machine.kinds.len()]; machine.hoppers.len()],
         }
     }
 
@@ -73,6 +77,11 @@ impl Tally {
                     to: Dest::Out,
                     ..
                 } => self.pocket[kind.0] -= 1,
+                Event::Fall {
+                    kind,
+                    to: Dest::Hopper(hopper),
+                    ..
+                } => self.took[hopper.0][kind.0] = true,
                 _ => {}
             }
         }
@@ -83,6 +92,11 @@ impl Tally {
         self.dropped[hopper.0]
     }
 
+    /// Whether a chute has let a token of this kind fall into this hopper.
+    pub fn took(&self, hopper: HopperId, kind: Kind) -> bool {
+        self.took[hopper.0][kind.0]
+    }
+
     /// How many more tokens of this kind have been put in than have come
     /// back. Less than nothing when the machine has given more than it got.
     pub fn out_of_pocket(&self, kind: Kind) -> i64 {
@@ -90,8 +104,8 @@ impl Tally {
     }
 }
 
-/// What an order asks for. `Price` and `Profit` are things the manual says
-/// cannot be done; a `Pull` is a payout to be got. Every goal reckons in the
+/// What an order asks for. `Price`, `Profit` and `Only` are things the manual
+/// says cannot be done; a `Pull` is a payout to be got. Every goal reckons in the
 /// level's money, and by what the player is out of pocket: what they have put
 /// in less what has come back. Money still waiting in a chute is not back yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +116,9 @@ pub enum Goal {
     /// The manual says nobody leaves with more money than they came with.
     /// Do.
     Profit,
+    /// The manual says nothing but money reaches `hopper`. Have a token of
+    /// another kind fall into it.
+    Only { hopper: HopperId },
     /// Make one working of `input` pay out exactly `runs`, and be nothing
     /// out of pocket when it has.
     Pull { input: InputId, runs: Vec<Run> },
@@ -118,6 +135,12 @@ impl Goal {
                 out > 0 && out * i64::from(*each) > pocket
             }
             Goal::Profit => pocket < 0,
+            Goal::Only { hopper } => {
+                let kinds = 0..tally.pocket.len();
+                kinds
+                    .map(Kind)
+                    .any(|k| k != money && tally.took(*hopper, k))
+            }
             Goal::Pull {
                 input: pulled,
                 runs: wanted,

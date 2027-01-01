@@ -61,7 +61,7 @@ mod tests {
             for order in &level.orders {
                 let o = order.text;
                 match &order.goal {
-                    Goal::Price { hopper: h, .. } => hopper(*h),
+                    Goal::Price { hopper: h, .. } | Goal::Only { hopper: h } => hopper(*h),
                     Goal::Profit => {}
                     Goal::Pull { input, runs } => {
                         assert!(input.0 < m.inputs.len(), "{t}: {o}");

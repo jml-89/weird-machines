@@ -1818,7 +1818,7 @@ mod tests {
         let (coin, slug, ball) = (Tok::Chip(0), Tok::Chip(1), Tok::Ball(vendor::GUMBALLS, 0));
         assert_eq!(kinds, [slug, coin, coin, slug, ball]);
         assert_eq!(view.verdicts, session.verdicts());
-        assert_eq!(view.verdicts[5], Verdict::Falsified);
+        assert_eq!(view.verdicts[6], Verdict::Falsified);
     }
 
     /// A coin the till passes up is in the escrow at once, as far as the
@@ -1856,13 +1856,13 @@ mod tests {
         assert!(events > 120, "{events}");
         let mut frames = 0;
         while !view.settled() {
-            assert_eq!(view.verdicts[7], Verdict::Open);
+            assert_eq!(view.verdicts[8], Verdict::Open);
             view.update(1.0 / 60.0, &audio, &session);
             frames += 1;
             assert!(frames < 12 * 60, "still playing after twelve seconds");
         }
         view.update(1.0 / 60.0, &audio, &session);
-        assert_eq!(view.verdicts[7], Verdict::Falsified);
+        assert_eq!(view.verdicts[8], Verdict::Falsified);
         let coins = view.in_tray.iter().filter(|&&t| t == Tok::Chip(0)).count();
         assert_eq!((coins, view.in_globe[vendor::TILL.0]), (8, 0));
     }
