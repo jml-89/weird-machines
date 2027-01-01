@@ -1,6 +1,6 @@
 //! One scenario: a sitting at a machine, and the view that shows it. There
-//! are two kinds, the clockwork and the computer, which are the same game in
-//! different dress; this is where the rest of the web crate stops caring
+//! are two kinds, the clockwork and the computer, each with an engine and a
+//! view of its own; this is where the rest of the web crate stops caring
 //! which it has.
 
 use wm_computer as computer;
@@ -49,7 +49,7 @@ impl Scenario {
                 Card {
                     title: session.level().title,
                     kind: "CLOCKWORK",
-                    blurb: "WHEELS, HOPPERS, CHUTES AND PAWLS. PUT COINS IN. GET MORE OUT.",
+                    blurb: "A VENDOR THAT GIVES YOUR MONEY BACK. PUT COINS IN. GET MORE OUT.",
                     done: proved(of, &|i| session.proof(i).is_some()),
                     of,
                 }
@@ -59,7 +59,7 @@ impl Scenario {
                 Card {
                     title: session.program().title,
                     kind: "COMPUTER",
-                    blurb: "REGISTERS, STORES, A QUEUE AND A TABLE OF RULES. THE SAME LAWS.",
+                    blurb: "TWO CHIPS AND THE BUS BETWEEN THEM. EACH DOES AS ITS RULES SAY.",
                     done: proved(of, &|i| session.proof(i).is_some()),
                     of,
                 }
@@ -195,12 +195,12 @@ mod tests {
     /// What was proved at a machine is still on its card after a restart.
     #[test]
     fn a_restart_clears_the_tape_and_keeps_what_was_proved() {
-        for (i, keys) in [(0, "SCK"), (1, "01G")] {
+        for (i, keys) in [(0, "SCK"), (1, "11100G")] {
             let mut s = Scenario::all().swap_remove(i);
             for key in keys.chars() {
                 s.key(&key.to_string());
             }
-            assert_eq!(tape(&s), 3, "{keys}");
+            assert_eq!(tape(&s), keys.len(), "{keys}");
             let done = s.card().done;
             assert!(done > 0, "{keys} proves nothing");
             s.key("r");

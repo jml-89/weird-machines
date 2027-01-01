@@ -12,7 +12,7 @@ const BRASS: Rgba = rgb(0xc9a24a);
 const ALARM: Rgba = rgb(0xd8452f);
 const INK: Rgba = rgb(0x17150f);
 
-const TAGLINE: &str = "EVERY MACHINE HERE KEEPS ITS PROMISES. PROVE IT WRONG.";
+const TAGLINE: &str = "TWO MACHINES, EACH WITH A GUARANTEE. PROVE IT WRONG.";
 const HOW: &str = "CLICK A MACHINE, OR PRESS ITS NUMBER.";
 
 /// A card's width and height, the gap between two, and where the first one's

@@ -14,10 +14,13 @@ current: update it in the same change that makes it wrong.
   an audio context, and nothing else. If logic is growing in TypeScript, it
   belongs in Rust.
 
-- A second browser-free crate, `wm-computer`, is the same engine told as a
-  computer: registers, stores, queues and rules for wheels, hoppers, chutes and
-  linkages. It has its own programs (`wm_computer::programs()`; one so far,
-  ACC-13 in `acc13.rs`) and the same tests of them as the kernel has of levels.
+- A second browser-free crate, `wm-computer`, holds a second, separate engine:
+  chips that own registers and stores and a few rules each, and reach each
+  other only over queues and signal lines (`device.rs`). It has its own
+  programs (`wm_computer::programs()`; one so far, ACC-13 in `acc13.rs`) and
+  the same kinds of test of them as the kernel has of levels. It shares no code
+  with the kernel and is not a retelling of it: do not mirror a change from one
+  into the other.
 
 Dependencies point one way: web crate → kernel and computer. Never the reverse.
 
@@ -35,17 +38,31 @@ linkage says; a chute keeps what each of its tokens is and the order they came
 in, and lets the first one go before any linkage can feel what it was.
 
 A level (`level.rs`) is a machine, its manual, the kind of token that is its
-money, and its orders: things the manual says cannot be done, each with a `Goal`
-the kernel can judge. Every goal reckons by what the player is out of pocket:
-money put in at a slot less money a chute has let back out. Each level has a
-module of its own and a place in `wm_kernel::levels()`; there is one so far,
-Gumball Vendor No. 13 (`gumball13.rs`). Give a new level a test that pins a
+money, and its orders, each with a `Goal` the kernel can judge. The manual is
+true. The first orders are its guarantee, which is false: things it says cannot
+be done. The rest name what one working of an input is to pay out, which the
+manual says nothing about. Every goal reckons by what the player is out of
+pocket: money put in at a slot less money a chute has let back out. Each level
+has a module of its own and a place in `wm_kernel::levels()`; there is one so
+far, Gumball Vendor No. 13 (`gumball13.rs`). Give a new level a test that pins a
 shortest program for every order with `level::shortest`, and one that shows its
 guarantee holds when it is used as intended. A session keeps the shortest tape
 that has done each order; those outlast a reset.
 
-The view (`web/src/view.rs`) draws any machine cut away, from its table, and
-knows no level by name. The wheel whose coming round lets a chute's token fall
+A program (`computer/src/program.rs`) is the same for a device: its spec sheet,
+the price the spec names, and challenges, the first of them its guarantee. ACC-13
+is a keyer and a core on a six-word bus; its flaw is that orders travel in-band
+as pairs of words and a full bus cuts a pair in half. Its tests pin a shortest
+tape for every challenge, show the guarantee holds while no word is lost to a
+full bus, and show a mended unit that nothing breaks.
+
+Only one machine has been built on each engine. Expect a new one to need new
+parts, in the engine and in its view, and say so in the change that adds them
+rather than describing either as general.
+
+The view (`web/src/view.rs`) draws a machine cut away, from its table. It
+knows no level by name, but it has room for only one shape of machine, given
+at the end of this paragraph. The wheel whose coming round lets a chute's token fall
 is drawn as a feeder at the tube's foot, the wheel whose pawls choose where it
 falls as a flap under that, and any other as a dial on a rack. Every linkage
 that moves something is a rod from what works it to what it moves, and lights
@@ -57,12 +74,14 @@ one hopper fed by it, and three dials; its tests fail a machine that needs more.
 The web crate opens on a menu (`menu.rs`) with a card for every level and every
 program; `scenario.rs` is the one place that knows there are two kinds. M or
 Escape leads back from either, so no control may take the key M or sit under
-`menu::BACK`. A program is shown by `console.rs` as a front panel: lamps for
-each register, the queue's cells, a counter for each store, what the last press
-let out, and the rule table written out, a rule lighting when it fires and
-showing red when a guard stops it. The panel has room for one queue and two
-stores; its tests fail a device that needs more. Both views put the same sheet
-beside the machine (`paper.rs`): text, promises, and a row for each thing to do.
+`menu::BACK`. A program is shown by `console.rs` as a front panel: a box for
+each chip with lamps for its registers, its rules written out and a counter for
+each of its stores; between the first chip and the second the bus's cells and a
+lamp for each signal line; and under them what the last press put out. A rule
+lights when it fires and shows red when a guard stops it. The panel has room
+for two chips and one queue; its tests fail a device that needs more. Both
+views put the same sheet beside the machine (`paper.rs`): text, promises, and a
+row for each thing to do.
 
 ## Workflow
 

@@ -1,6 +1,7 @@
-//! A level is a machine, the manual that describes it, and orders: things the
-//! manual says cannot be done, for the player to do. A session is one sitting
-//! at it.
+//! A level is a machine, the manual that describes it, and orders for the
+//! player to fill. The manual is true. Some orders are its guarantee, which is
+//! not: things it says cannot be done. The rest name what one working of the
+//! machine is to be made to pay. A session is one sitting at it.
 
 use crate::machine::{Dest, Event, HopperId, InputId, Kind, Machine};
 
@@ -87,7 +88,8 @@ impl Tally {
     }
 }
 
-/// Something the manual says cannot be done. Every goal reckons in the
+/// What an order asks for. `Price` and `Profit` are things the manual says
+/// cannot be done; a `Pull` is a payout to be got. Every goal reckons in the
 /// level's money, and by what the player is out of pocket: what they have put
 /// in less what has come back. Money still waiting in a chute is not back yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
