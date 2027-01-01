@@ -60,6 +60,8 @@ this was settled and were taken out.
 A level (`level.rs`) is a machine, its manual, and its orders, each with a
 `Goal` the kernel can judge. The manual is
 a table of parts: a name and a short, firm statement of what the part is for.
+Write it, and everything else the player reads, as plain active sentences in
+sentence case; a part's name is in capitals, as it is on the machine.
 It states what the machine is meant to uphold, never how it goes about it;
 the mechanism is for the player to find out from the cutaway. Do not put a
 wheel's workings in it. The first orders are its guarantee, which is false:
@@ -131,7 +133,17 @@ a chute running dry, and tokens of more than one kind. Of a wheel coming
 round the view can show only a carry to the next drum. Expect the next rung to need new parts in the view, and say so in the
 change that adds them.
 
-The web crate opens on a menu (`menu.rs`) with a card for every level;
+Text is Noto Sans (`web/src/font/`): regular for what is read, bold for
+names, figures and buttons, none of it under 13 units of the 720 the stage is
+high. The glyphs are a distance field in `atlas.bin` and their measures are in
+`metrics.rs`, so a test measures text as the browser draws it. Both files are
+made by `web/tools/bake_font.py` (Python with Pillow, and the fonts) and
+checked in: the build needs neither. Do not edit them by hand. The faces are
+under the SIL Open Font License, which is beside them.
+
+The web crate opens on a menu (`menu.rs`) with a card for every level, under
+the game's name on the drums of a counter, a letter to a drum, one of which
+now and then slips a letter and goes round to come back;
 `scenario.rs` is a sitting at one, the session and its view. M or Escape leads
 back, so no control may take the key M or sit under `menu::BACK`. The view
 puts a sheet beside the machine (`paper.rs`). Its front says what the machine

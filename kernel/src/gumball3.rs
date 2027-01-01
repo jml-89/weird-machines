@@ -36,7 +36,7 @@ pub const SET: u32 = 3;
 /// What the manual says of the part this vendor has and No. 2 has not.
 pub(crate) const SAFEGUARD: (&str, &str) = (
     "SAFEGUARD",
-    "THE TILL HANDS BACK NO COIN WHEN IT HAS TAKEN NONE.",
+    "The till hands back no coin when it has taken none.",
 );
 
 /// This vendor as it stands when its globe was filled with `stock` and
@@ -51,13 +51,13 @@ pub fn level() -> Level {
         PARTS[0], PARTS[1], PARTS[2], PARTS[3], PARTS[4], PARTS[5], PARTS[6], SAFEGUARD,
     ];
     Level {
-        title: "GUMBALL VENDOR NO. 3",
-        blurb: "NO. 2 WITH A SAFEGUARD. MAKE IT READ WHAT YOU LIKE, WHATEVER IT READ BEFORE.",
+        title: "Gumball Vendor No. 3",
+        blurb: "No. 2 with a safeguard. Make it read what you like, whatever it read before.",
         parts: &MANUAL,
         orders: vec![
             audit(1),
             Order {
-                text: "THE TILL KEEPS NO COIN THAT BOUGHT NOTHING.",
+                text: "The till keeps no coin that bought nothing.",
                 goal: Goal::Earned {
                     till: TILL,
                     sold: GUMBALLS,
@@ -65,7 +65,7 @@ pub fn level() -> Level {
                 },
             },
             Order {
-                text: "AT 3, WHATEVER IT READ BEFORE.",
+                text: "3, whatever it read before.",
                 goal: Goal::Always {
                     wheels: vec![TAKINGS],
                     at: SET,

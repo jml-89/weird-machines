@@ -64,26 +64,26 @@ pub fn level() -> Level {
         PARTS[0],
         (
             "ESCROW",
-            "HOLDS TWO COINS UNTIL YOU TURN THE KNOB. THEY ARE STILL YOURS. A THIRD COMES STRAIGHT BACK.",
+            "Holds two coins until you turn the knob. Those coins are still yours. It sends a third coin straight back.",
         ),
         (
             "KNOB",
-            "BUY. ONE TURN, AND EACH COIN THAT WAITS IS SPENT ON A GUMBALL, ONE AFTER ANOTHER.",
+            "Turn it to buy. One turn spends each waiting coin on a gumball, one after another.",
         ),
-        ("LEVER", "REFUND. HANDS BACK A COIN THAT WAITS."),
+        ("LEVER", "Pull it for a refund. It hands back a waiting coin."),
         PARTS[4],
         PARTS[5],
         PARTS[6],
         SAFEGUARD,
     ];
     Level {
-        title: "GUMBALL VENDOR NO. 4",
-        blurb: "NO. 3 WITH ROOM FOR TWO COINS. TURN THE KNOB ONCE AND LET IT DO THE REST.",
+        title: "Gumball Vendor No. 4",
+        blurb: "No. 3 with room for two coins. Turn the knob once and let it do the rest.",
         parts: &MANUAL,
         orders: vec![
             audit(1),
             Order {
-                text: "THE TILL KEEPS NO COIN THAT BOUGHT NOTHING.",
+                text: "The till keeps no coin that bought nothing.",
                 goal: Goal::Earned {
                     till: TILL,
                     sold: GUMBALLS,
@@ -91,14 +91,14 @@ pub fn level() -> Level {
                 },
             },
             Order {
-                text: "ALL THE WAY ROUND: 6 ON, AT ONE TURN.",
+                text: "All the way round: 6 figures at one turn.",
                 goal: Goal::Run {
                     wheel: TAKINGS,
                     clicks: u32::from(PLACES),
                 },
             },
             Order {
-                text: "AT 3, WHATEVER IT READ BEFORE.",
+                text: "3, whatever it read before.",
                 goal: Goal::Always {
                     wheels: vec![TAKINGS],
                     at: SET,

@@ -180,28 +180,28 @@ pub(crate) fn machine(places: &[u8], safeguard: bool, stock: u32, taken: u32) ->
 
 /// What the manual says of the parts every vendor of this family has.
 pub(crate) const PARTS: [(&str, &str); 7] = [
-    ("COIN", "MONEY. ONE BUYS A GUMBALL."),
+    ("COIN", "One coin buys one gumball."),
     (
         "ESCROW",
-        "HOLDS ONE COIN UNTIL YOU TURN THE KNOB. IT IS STILL YOURS. A SECOND COMES STRAIGHT BACK.",
+        "Holds one coin until you turn the knob. That coin is still yours. It sends a second coin straight back.",
     ),
-    ("KNOB", "BUY. YOUR COIN IS SPENT ON A GUMBALL."),
-    ("LEVER", "REFUND. HANDS BACK THE COIN THAT WAITS."),
+    ("KNOB", "Turn it to buy. It spends your coin on a gumball."),
+    ("LEVER", "Pull it for a refund. It hands back the waiting coin."),
     (
         "GLOBE",
-        "HOLDS THE GUMBALLS. WHEN IT IS EMPTY YOUR COIN IS PUT BACK IN THE ESCROW.",
+        "Holds the gumballs. When it is empty, the machine puts your coin back in the escrow.",
     ),
-    ("TILL", "KEEPS THE COINS THAT WERE SPENT."),
+    ("TILL", "Keeps the coins you spend."),
     (
         "TAKINGS",
-        "FOR THE OWNER, NOT FOR YOU. THE COUNT OF WHAT THE TILL HAS KEPT.",
+        "Tells the owner how many coins the till has kept. It is not for you.",
     ),
 ];
 
 /// The promise every vendor of this family makes of its bookkeeping.
 pub(crate) fn audit(places: usize) -> Order {
     Order {
-        text: "TAKINGS READS THE COINS THE TILL HAS KEPT.",
+        text: "TAKINGS reads the coins the till has kept.",
         goal: Goal::Audit {
             wheels: takings(places),
             hopper: TILL,
@@ -211,20 +211,20 @@ pub(crate) fn audit(places: usize) -> Order {
 
 pub fn level() -> Level {
     Level {
-        title: "GUMBALL VENDOR NO. 2",
-        blurb: "THE LAST GUMBALL OF NINETY. MAKE ITS COUNTER COUNT WHAT YOU LIKE.",
+        title: "Gumball Vendor No. 2",
+        blurb: "It has one gumball left of ninety. Make its counter count what you like.",
         parts: &PARTS,
         orders: vec![
             audit(PLACES.len()),
             Order {
-                text: "AT 95.",
+                text: "95.",
                 goal: Goal::Read {
                     wheels: takings(PLACES.len()),
                     at: 95,
                 },
             },
             Order {
-                text: "TO A HUNDRED: PAST 99 AND ROUND TO 00.",
+                text: "To a hundred: past 99 and round to 00.",
                 goal: Goal::Round { wheel: TENS },
             },
         ],

@@ -36,7 +36,7 @@ use wm_kernel::{
 };
 
 use crate::audio::{Audio, Sound};
-use crate::font::ADVANCE;
+use crate::font::Font;
 use crate::gfx::{alpha, rgb, Gfx, Rgba, Xf};
 use crate::paper::{clip, Mark, Paper, Sheet, Skin, Tasks, TURN_KEY};
 
@@ -55,6 +55,16 @@ pub enum Action {
 /// The key that moves on to the next start. No control may take it.
 pub const WATCH_KEY: char = 'F';
 
+/// The faces: a part's name, and a box's; a figure on a drum or in a box, a
+/// figure on a dial, and the two lines under the tray.
+const LABEL: Font = Font::bold(15.0);
+const BOX_LABEL: Font = Font::bold(13.0);
+const FIGURE: Font = Font::bold(20.0);
+const DIGIT: Font = Font::bold(14.5);
+const NOTE: Font = Font::text(15.0);
+const TAPE: Font = Font::bold(19.0);
+const TAPE_LABEL: &str = "Tape";
+
 const BACKDROP: Rgba = rgb(0x1f1c15);
 const SHELF: Rgba = rgb(0x3b2c1c);
 const RED: Rgba = rgb(0xb23a2e);
@@ -65,7 +75,7 @@ const CREAM: Rgba = rgb(0xece2c6);
 const WHEEL: Rgba = rgb(0xd9cfb2);
 const INK: Rgba = rgb(0x2a2620);
 const INK_SOFT: Rgba = rgb(0x6b6353);
-const HINT: Rgba = rgb(0x8a8170);
+const HINT: Rgba = rgb(0xa89f8b);
 const STEEL: Rgba = rgb(0x47474a);
 const STEEL_DARK: Rgba = rgb(0x242426);
 const GLASS: Rgba = rgb(0x2b3536);
@@ -147,7 +157,7 @@ const TRAY_R: f32 = 15.0;
 const TRAY_ROW: u32 = 20;
 const TRAY_ROOM: u32 = 2 * TRAY_ROW;
 /// The two lines under the tray: how to begin again, and the tape.
-const LEDGER: (f32, f32) = (30.0, 680.0);
+const LEDGER: (f32, f32) = (30.0, 677.0);
 const LEDGER_W: f32 = 540.0;
 
 const FALL_SECS: f32 = 0.45;
@@ -1011,7 +1021,7 @@ impl View {
             coin(g, x, y, CHIP_R);
         }
         let (nx, ny) = tube_name();
-        g.text(nx, ny, 1.5, HINT, tube.name);
+        g.text(nx, ny, LABEL, HINT, tube.name);
 
         if let Some(h) = fed {
             let centre = bx + bw / 2.0;
@@ -1022,9 +1032,9 @@ impl View {
             }
             g.rrect(bx, by, bw, bh, 6.0, STEEL_DARK);
             g.rect(bx + 6.0, by + 5.0, bw - 12.0, 3.0, STEEL);
-            g.text_centred(centre, by + 11.0, 1.5, HINT, self.hoppers[h]);
+            g.text_centred(centre, by + 9.0, BOX_LABEL, HINT, self.hoppers[h]);
             let held = self.in_globe[h].to_string();
-            g.text_centred(centre, by + 24.0, 2.0, CREAM, &held);
+            g.text_centred(centre, by + 23.0, FIGURE, CREAM, &held);
         }
         let way = [tube.foot(), FORK, box_mouth()];
         for &t in &self.keeping {
@@ -1047,7 +1057,7 @@ impl View {
             g.rect(x - 1.5, y, 3.0, cy - y, BRASS_DARK);
         }
         let name = self.dials[0].name;
-        g.text_centred(cx, cy - CASE_HALF - 28.0, 1.5, CREAM, name);
+        g.text_centred(cx, cy - CASE_HALF - 28.0, LABEL, CREAM, name);
         g.rrect(
             cx - half,
             cy - CASE_HALF,
@@ -1078,7 +1088,8 @@ impl View {
                 let off = (figure - dial.at) * FIGURE_PITCH;
                 let shown = figure.rem_euclid(dial.size as f32) as u32;
                 let ink = alpha(INK, 1.0 - off.abs() / FIGURE_PITCH);
-                g.text_centred(x, cy + off - 7.0, 2.0, ink, &shown.to_string());
+                let top = cy + off - FIGURE.cap() / 2.0;
+                g.text_centred(x, top, FIGURE, ink, &shown.to_string());
             }
             // The case hides all of a drum but what is at its window.
             for y in [cy - inner, cy + 13.0] {
@@ -1092,7 +1103,7 @@ impl View {
         let places = dial.size as f32;
         let turn = -dial.at * TAU / places;
 
-        g.text_centred(cx, cy - r - 30.0, 1.5, CREAM, dial.name);
+        g.text_centred(cx, cy - r - 30.0, LABEL, CREAM, dial.name);
         g.circle(cx, cy, r + 5.0, RED_DARK);
         if dial.glow > 0.0 {
             g.circle(cx, cy, r + 5.0, alpha(ALARM, dial.glow));
@@ -1106,7 +1117,7 @@ impl View {
         g.rect(-4.0, -r - 1.0, 8.0, 7.0, INK);
         for d in 0..dial.size {
             g.xf = Xf::pivot(cx, cy, turn + d as f32 * TAU / places);
-            g.text_centred(0.0, -r + 5.0, 1.5, INK, &d.to_string());
+            g.text_centred(0.0, -r + 5.0, DIGIT, INK, &d.to_string());
         }
         g.xf = Xf::IDENTITY;
 
@@ -1140,9 +1151,10 @@ impl View {
         let wobble = (self.clock * 60.0).sin() * c.shake;
         // The name, with the key that works it underlined.
         let label = |g: &mut Gfx, x: f32, y: f32| {
-            let left = x - Gfx::text_width(c.name, 1.5) / 2.0;
-            g.text(left, y, 1.5, CREAM, c.name);
-            g.rect(left, y + 12.0, 7.5, 1.5, CREAM);
+            let left = x - LABEL.width(c.name) / 2.0;
+            g.text(left, y, LABEL, CREAM, c.name);
+            let key = LABEL.advance(initial(c.name)) - 1.0;
+            g.rect(left, y + LABEL.cap() + 2.5, key, 1.5, CREAM);
         };
         match c.kind {
             Kind::Slot => {
@@ -1228,22 +1240,18 @@ impl View {
         let (x, y) = LEDGER;
         let machine = session.machine();
         let reset = match session.level().starts.get(session.watched()) {
-            Some(start) => format!("{WATCH_KEY}: FROM {}   R: RESET", start.name),
-            None => "R: RESET".to_string(),
+            Some(start) => ledger_note(Some(start.name)),
+            None => ledger_note(None),
         };
-        g.text(x, y + 2.0, 1.5, HINT, &reset);
+        g.text(x, y + 2.0, NOTE, HINT, &reset);
 
         let name = |i: &InputId| initial(machine.inputs[i.0]);
         let tape: String = session.tape().iter().map(name).collect();
-        let cols = (LEDGER_W / (ADVANCE * 2.0)) as usize - 5;
-        g.text(x, y + 20.0, 2.0, HINT, "TAPE");
-        g.text(
-            x + 5.0 * ADVANCE * 2.0,
-            y + 20.0,
-            2.0,
-            CREAM,
-            &clip(&tape, cols),
-        );
+        let indent = NOTE.width(TAPE_LABEL) + 12.0;
+        let top = y + 21.0;
+        g.text(x, top + TAPE.cap() - NOTE.cap(), NOTE, HINT, TAPE_LABEL);
+        let shown = clip(&tape, TAPE, LEDGER_W - indent);
+        g.text(x + indent, top, TAPE, CREAM, &shown);
     }
 
     fn draw_paper(&self, g: &mut Gfx, session: &Session) {
@@ -1386,20 +1394,20 @@ fn sheet(level: &Level) -> Sheet<'_> {
     let brief = |goal: &Goal| match *goal {
         Goal::Read { ref wheels, .. } => {
             let wheel = level.machine.wheels[wheels[0].0].name;
-            format!("SET THE {wheel}, WHICH NO CONTROL IS MEANT TO. LEAVE IT READING:")
+            format!("Set it. No control sets {wheel}. Leave {wheel} reading:")
         }
         Goal::Round { wheel } => {
             let wheel = level.machine.wheels[wheel.0].name;
-            format!("COUNT WITH IT. SEND THE {wheel} ON FROM ITS LAST FIGURE:")
+            format!("Count with it. Send {wheel} on from its last figure:")
         }
         Goal::Run { wheel, .. } => {
             let wheel = level.machine.wheels[wheel.0].name;
-            format!("LET IT RUN. WORK ONE CONTROL ONCE, AND HAVE THAT SEND THE {wheel} ON:")
+            format!("Let it run. Work one control once. Make that send {wheel} on:")
         }
         Goal::Always { ref wheels, .. } => {
             let wheel = level.machine.wheels[wheels[0].0].name;
             format!(
-                "PROGRAM IT. ONE TAPE, WORKED FROM EVERY START BELOW AT ONCE, TO LEAVE THE {wheel} SO FROM ALL OF THEM. PICK A START, OR PRESS {WATCH_KEY}, TO WATCH IT FROM THERE:"
+                "Program it. The machine works your one tape from every start below at once. Pick a start, or press {WATCH_KEY}, to watch the tape from there. Leave {wheel} reading:"
             )
         }
         _ => String::new(),
@@ -1425,7 +1433,7 @@ fn sheet(level: &Level) -> Sheet<'_> {
     }
     let text = |o: &wm_kernel::Order| o.text;
     Sheet {
-        heading: "OPERATOR'S MANUAL",
+        heading: "Operator's Manual",
         title: level.title,
         parts: level.parts,
         claims: level.orders[..claims].iter().map(text).collect(),
@@ -1467,6 +1475,15 @@ fn ball(g: &mut Gfx, x: f32, y: f32, r: f32, colour: Rgba) {
 
 fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// What the ledger says of beginning again: from the start looked at, if
+/// the level has several.
+fn ledger_note(start: Option<&str>) -> String {
+    match start {
+        Some(start) => format!("{WATCH_KEY}: from {start}     R: reset"),
+        None => "R: reset".to_string(),
+    }
 }
 
 fn initial(name: &str) -> char {
@@ -1517,10 +1534,9 @@ mod tests {
         }
     }
 
-    /// A character the face does not have is drawn as a solid block.
+    /// A character the faces do not have is drawn as a solid block.
     #[test]
-    fn the_face_has_every_character_the_stage_shows() {
-        let block = crate::font::glyph('\u{1}');
+    fn the_faces_have_every_character_the_stage_shows() {
         for (view, level) in views().iter().zip(levels()) {
             let m = &level.machine;
             let paper = view.paper.text();
@@ -1532,8 +1548,8 @@ mod tests {
                 .chain(m.inputs.iter().copied())
                 .chain(m.kinds.iter().copied());
             for text in paper.chain(names) {
-                for c in text.chars().filter(|c| *c != ' ') {
-                    assert!(crate::font::glyph(c) != block, "no {c:?} for {text}");
+                for c in text.chars() {
+                    assert!(LABEL.has(c) && NOTE.has(c), "no {c:?} for {text}");
                 }
             }
         }
@@ -1576,11 +1592,11 @@ mod tests {
                 // The mouth, and the lift's elbow over it, clear the slot.
                 assert!(tube.top() >= MOUTH_Y, "{t}: the chute holds too much");
                 assert!(tube.top() - 18.0 >= SLOT.1 + SLOT_HALF);
-                let name = tube_name().0 + Gfx::text_width(tube.name, 1.5);
+                let name = tube_name().0 + LABEL.width(tube.name);
                 assert!(name <= LEVER.0 - 22.0, "{t}: {} is too long", tube.name);
             }
             for h in (0..m.hoppers.len()).filter(|&h| view.fed[h]) {
-                let name = Gfx::text_width(m.hoppers[h].name, 1.5);
+                let name = BOX_LABEL.width(m.hoppers[h].name);
                 assert!(name <= TILL_BOX.2 - 8.0, "{t}: {}", m.hoppers[h].name);
             }
         }
@@ -1924,7 +1940,7 @@ mod tests {
         let sheet = super::sheet(&level);
         let rows: Vec<usize> = sheet.tasks.iter().map(|t| t.rows.len()).collect();
         assert_eq!((sheet.claims.len(), rows), (2, vec![1, 1]));
-        assert!(sheet.tasks[0].brief.contains("ONCE") && sheet.tasks[0].cases.is_empty());
+        assert!(sheet.tasks[0].brief.contains("once") && sheet.tasks[0].cases.is_empty());
         assert_eq!(sheet.tasks[1].cases.len(), 6);
     }
 
@@ -2010,8 +2026,8 @@ mod tests {
     #[test]
     fn the_ledger_stays_under_the_tray_and_on_the_stage() {
         assert!(LEDGER.1 >= TRAY.1 + TRAY.3 + 6.0);
-        assert!(LEDGER.1 + 20.0 + 14.0 <= crate::gfx::STAGE_H);
+        assert!(LEDGER.1 + 21.0 + TAPE.cap() + 4.0 <= crate::gfx::STAGE_H);
         assert!(LEDGER.0 + LEDGER_W <= crate::paper::PAPER.0);
-        assert!(Gfx::text_width("F: FROM 5   R: RESET", 1.5) <= LEDGER_W);
+        assert!(NOTE.width(&ledger_note(Some("5"))) <= LEDGER_W);
     }
 }

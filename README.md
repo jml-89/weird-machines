@@ -42,6 +42,10 @@ computation, were built and taken out again.
 
 It is a desktop game: it wants a keyboard and a wide window.
 
+Text is set in [Noto Sans](https://fonts.google.com/noto), baked into the
+build by `web/tools/bake_font.py` and used under the SIL Open Font License
+(`web/src/font/OFL.txt`).
+
 ## Building
 
 You need a rustup-managed stable toolchain with the `wasm32-unknown-unknown`
