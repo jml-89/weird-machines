@@ -3,7 +3,7 @@
 //!
 //! A machine is made of wheels, hoppers, chutes and linkages. These four
 //! things are true of the engine as it stands. They were arrived at with the
-//! one machine there is, and a second may well need more:
+//! two machines there are, and a third may well need more:
 //!
 //! 1. **Wheels wrap.** A wheel has a fixed number of positions; going past
 //!    either end comes back round.
@@ -15,11 +15,12 @@
 //!    and lets the first one go without knowing what it is. A linkage can
 //!    feel what it was only once it has left.
 
+pub mod gumball1;
 pub mod gumball13;
 pub mod level;
 pub mod machine;
 
-pub use level::{runs, Goal, Item, Level, Order, Run, Session, Tally, Verdict};
+pub use level::{runs, Goal, Item, Level, Order, Run, Session, Start, Tally, Verdict};
 pub use machine::{
     Chute, ChuteId, Dest, Dir, Effect, Event, Hopper, HopperId, InputId, Kind, Linkage, Machine,
     Notch, Trigger, Wheel, WheelId,
@@ -27,7 +28,7 @@ pub use machine::{
 
 /// Every machine in the game, in the order the player meets them.
 pub fn levels() -> Vec<Level> {
-    vec![gumball13::level()]
+    vec![gumball1::level(), gumball13::level()]
 }
 
 /// What must be true of every machine, whichever it is. A new level that
@@ -58,11 +59,42 @@ mod tests {
             }
             assert!(!level.orders.is_empty(), "{t}: nothing to do");
             kind(level.money);
+            if let Some(till) = level.till {
+                hopper(till);
+            }
+            // The guarantee comes first, and every start is the machine as
+            // built with its wheels, hoppers and chutes left otherwise.
+            let claims = level.orders.iter().take_while(|o| o.goal.is_claim());
+            let rest = level.orders.iter().skip(claims.count());
+            assert!(
+                rest.clone().all(|o| !o.goal.is_claim()),
+                "{t}: a late claim"
+            );
+            let programs = rest.filter(|o| matches!(o.goal, Goal::Program { .. }));
+            assert_eq!(programs.count() > 0, !level.starts.is_empty(), "{t}");
+            if let Some(first) = level.starts.first() {
+                assert_eq!(first.machine, *m, "{t}: the first start is as built");
+            }
+            for (i, start) in level.starts.iter().enumerate() {
+                let (s, n) = (&start.machine, start.name);
+                assert_eq!((&s.kinds, &s.inputs), (&m.kinds, &m.inputs), "{t}: {n}");
+                assert_eq!(s.linkages, m.linkages, "{t}: {n}");
+                let sizes = |m: &Machine| m.wheels.iter().map(|w| w.size).collect::<Vec<_>>();
+                assert_eq!(sizes(s), sizes(m), "{t}: {n}");
+                assert!(s.wheels.iter().all(|w| w.pos < w.size), "{t}: {n}");
+                assert_eq!(s.hoppers.len(), m.hoppers.len(), "{t}: {n}");
+                assert_eq!(s.chutes.len(), m.chutes.len(), "{t}: {n}");
+                let named = |o: &Start| o.name == n || o.machine == *s;
+                assert!(!level.starts[..i].iter().any(named), "{t}: {n} twice");
+            }
             for order in &level.orders {
                 let o = order.text;
                 match &order.goal {
                     Goal::Price { hopper: h, .. } | Goal::Only { hopper: h } => hopper(*h),
                     Goal::Profit => {}
+                    Goal::Hold { wheel: w, at } | Goal::Program { wheel: w, at } => {
+                        assert!(*at < wheel(*w).size, "{t}: {o}");
+                    }
                     Goal::Pull { input, runs } => {
                         assert!(input.0 < m.inputs.len(), "{t}: {o}");
                         assert!(runs.iter().all(|r| r.count > 0), "{t}: {o}");
@@ -128,7 +160,8 @@ mod tests {
         }
     }
 
-    /// Nothing the player can do, from anywhere they can get to, jams one.
+    /// Nothing the player can do, from anywhere they can get to from any
+    /// start, jams one.
     /// A hopper matters to a cascade only through what it can still give, so
     /// two machines are told apart by their wheels, their chutes and what
     /// each hopper holds up to `PLENTY`. A cascade may run once for each token
@@ -144,7 +177,8 @@ mod tests {
                 (wheels, chutes, hoppers)
             };
             let mut seen = HashSet::new();
-            let mut todo = vec![level.machine.clone()];
+            let begins = (0..level.begins()).map(|start| level.begin(start).clone());
+            let mut todo: Vec<Machine> = begins.collect();
             while let Some(machine) = todo.pop() {
                 if !seen.insert(key(&machine)) {
                     continue;

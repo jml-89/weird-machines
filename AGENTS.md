@@ -37,20 +37,39 @@ identical tokens, and can pass one back up into a chute as whatever kind the
 linkage says; a chute keeps what each of its tokens is and the order they came
 in, and lets the first one go before any linkage can feel what it was.
 
+The game has one objective, and each level is a climb to it: **set the
+counter**. Make a machine that was never meant to be set hold the figure you
+choose. The rungs are a glitch (do once what the guarantee says cannot be
+done), a primitive (leave a wheel at a reading, for nothing), and a program
+(one tape that leaves it there whatever it read before). The last is what
+makes it a machine and not a trick: no recording of presses does it unless
+something in the machine behaves differently from different states. Build
+towards that rung; do not add mechanism that no rung needs.
+
 A level (`level.rs`) is a machine, its manual, the kind of token that is its
 money, and its orders, each with a `Goal` the kernel can judge. The manual is
 a table of parts: a name and a short, firm statement of what the part is for.
 It states what the machine is meant to uphold, never how it goes about it;
 the mechanism is for the player to find out from the cutaway. Do not put a
 wheel's workings in it. The first orders are its guarantee, which is false:
-things it says cannot be done. The rest name what one working of an input is
-to pay out, which the manual says nothing about. Every goal reckons by what the player is out of
-pocket: money put in at a slot less money a chute has let back out. Each level
-has a module of its own and a place in `wm_kernel::levels()`; there is one so
-far, Gumball Vendor No. 13 (`gumball13.rs`). Give a new level a test that pins a
-shortest program for every order with `level::shortest`, and one that shows its
-guarantee holds when it is used as intended. A session keeps the shortest tape
-that has done each order; those outlast a reset.
+things it says cannot be done. The rest are things to make it do, which the
+manual says nothing about: a `Hold` is a reading to leave a wheel at, a
+`Program` the same by one tape from every one of the level's `starts`, and a
+`Pull` what one working of an input is to pay out. Every goal reckons by what
+the player is out of pocket: money put in at a slot less money that has come
+back, out of a chute or out of the level's `till`. A session works the tape on
+the machine from every start at once; the player looks at one of them, and
+every order but a `Program` is judged on the first, the machine as built.
+
+Each level has a module of its own and a place in `wm_kernel::levels()`. There
+are two. Gumball Vendor No. 1 (`gumball1.rs`) is the introduction and the
+model for the three rungs: four linkages and one dial, whose knob is stopped at
+0 and not at 1. Gumball Vendor No. 13 (`gumball13.rs`) is older and much more
+intricate; its orders are payouts and have not been recast as rungs. Give a new
+level a test that pins a shortest program for every order with
+`level::shortest`, one that shows its guarantee holds when it is used as
+intended, and one that mends it and shows no order can then be done. A session
+keeps the shortest tape that has done each order; those outlast a reset.
 
 A program (`computer/src/program.rs`) is the same for a device: its spec sheet,
 the price the spec names, and challenges, the first of them its guarantee. ACC-13
@@ -59,9 +78,11 @@ as pairs of words and a full bus cuts a pair in half. Its tests pin a shortest
 tape for every challenge, show the guarantee holds while no word is lost to a
 full bus, and show a mended unit that nothing breaks.
 
-Only one machine has been built on each engine. Expect a new one to need new
+Few machines have been built on either engine. Expect a new one to need new
 parts, in the engine and in its view, and say so in the change that adds them
-rather than describing either as general.
+rather than describing either as general. Work goes into the kernel's levels
+first: `wm-computer` is parked until the three rungs have been shown to carry
+more than one machine there.
 
 The view (`web/src/view.rs`) draws a machine cut away, from its table. It
 knows no level by name, but it has room for only one shape of machine, given
@@ -73,6 +94,8 @@ when the kernel says it worked. An input that puts a token in a chute is drawn
 as a slot; otherwise only its name (`COIN`, `KNOB`, anything else is a lever)
 picks how its control is drawn, and its name's first letter is its key. The view has room for two slots, one chute with
 one hopper fed by it, and three dials; its tests fail a machine that needs more.
+It draws the machine it is handed, which for a level with several starts is
+the one the session says is being looked at.
 
 The web crate opens on a menu (`menu.rs`) with a card for every level and every
 program; `scenario.rs` is the one place that knows there are two kinds. M or
@@ -86,8 +109,12 @@ for two chips and one queue; its tests fail a device that needs more. Both
 views put the same sheet beside the machine (`paper.rs`). Its front says what
 the machine is for: text, a table of parts, and the guarantee, numbered. Turned
 over (T, or its button; `paper::TURN_KEY` is no control's key either) it has a
-row to tick for each promise and each thing to do. A reset leaves it the way
-up it was.
+row to tick for each promise and each thing to do, those of a kind together
+under a brief. A row that is to be done from every start has a box for each
+under it: filled when the tape so far does it from there, and picked (or F,
+`view::WATCH_KEY`, which no control may take) to watch the tape played again
+from that start. A reset leaves the sheet the way up it was and the start
+where it was.
 
 ## Workflow
 

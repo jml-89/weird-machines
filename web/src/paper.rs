@@ -1,7 +1,10 @@
 //! The sheet that stands beside a machine. Its front says what the machine
 //! is for and what that promises; turned over, it has a row to tick for each
-//! thing to be done against it. It is the same sheet whatever the machine is
-//! made of; only its wording and its colours are the scenario's.
+//! thing to be done against it. A thing to be done from several starts has a
+//! box for each start under its row, which shows how the tape so far does
+//! from there and can be picked to watch it. It is the same sheet whatever
+//! the machine is made of; only its wording and its colours are the
+//! scenario's.
 
 use crate::font::ADVANCE;
 use crate::gfx::{alpha, rgb, Gfx, Rgba};
@@ -34,11 +37,18 @@ pub struct Sheet<'a> {
     /// What that promises. They are numbered on the front, and each has a
     /// row on the back.
     pub claims: Vec<&'a str>,
-    /// What stands over the tasks.
-    pub brief: String,
-    /// Things one working of the machine is to be made to do. Each has a
+    /// Things the machine is to be made to do, a kind at a time. Each has a
     /// row on the back, after the claims'.
-    pub tasks: Vec<&'a str>,
+    pub tasks: Vec<Tasks<'a>>,
+}
+
+/// Things to be done that are alike, and what stands over them.
+pub struct Tasks<'a> {
+    pub brief: String,
+    pub rows: Vec<&'a str>,
+    /// What each of them is to be done from, if that is more than one
+    /// thing: a name for each start.
+    pub cases: Vec<&'a str>,
 }
 
 /// A sheet's colours.
@@ -68,6 +78,9 @@ struct Row {
     scale: f32,
     /// Where its text ends on that line.
     end: f32,
+    /// A box for each start it is to be done from: where it is and what it
+    /// says.
+    cases: Vec<((f32, f32, f32, f32), String)>,
 }
 
 /// How one row stands: whether it has been done in this attempt, and the
@@ -75,6 +88,9 @@ struct Row {
 pub struct Mark {
     pub done: bool,
     pub proof: Option<String>,
+    /// For a row with a box for each start: whether the tape so far does it
+    /// from that one.
+    pub cases: Vec<bool>,
 }
 
 /// One side of the sheet.
@@ -118,7 +134,17 @@ impl Paper {
     #[cfg(test)]
     pub fn text(&self) -> impl Iterator<Item = &str> {
         let lines = self.sides.iter().flat_map(|s| &s.lines);
-        lines.map(|l| l.text.as_str())
+        let rows = self.sides.iter().flat_map(|s| &s.rows);
+        let cases = rows.flat_map(|r| &r.cases).map(|(_, says)| says.as_str());
+        lines.map(|l| l.text.as_str()).chain(cases)
+    }
+
+    /// Which start's box, if any, is at this point of the stage. The boxes
+    /// are on the back.
+    pub fn case_at(&self, x: f32, y: f32) -> Option<usize> {
+        let rows = self.sides[1].rows.iter().filter(|_| self.turned);
+        let mut cases = rows.flat_map(|r| r.cases.iter().enumerate());
+        cases.find_map(|(i, &(at, _))| inside(x, y, at).then_some(i))
     }
 
     /// Whether this point of the stage is on the reset button.
@@ -143,8 +169,8 @@ impl Paper {
     }
 
     /// Draw the side that is showing. There is a mark for each row, and the
-    /// rows are on the back.
-    pub fn draw(&self, g: &mut Gfx, marks: &[Mark]) {
+    /// rows are on the back. `watched` is the start being looked at.
+    pub fn draw(&self, g: &mut Gfx, marks: &[Mark], watched: usize) {
         let side = &self.sides[usize::from(self.turned)];
         let (px, py, pw, ph) = PAPER;
         let (x, inner) = (PAPER_X, PAPER_INNER);
@@ -175,6 +201,23 @@ impl Paper {
                 let left = x + inner - Gfx::text_width(&text, row.scale);
                 g.text(left, row.y, row.scale, accent, &text);
             }
+            // A box for each start: filled when the tape so far does the
+            // row from there, and underlined when it is the one looked at.
+            for (i, ((cx, cy, cw, ch), says)) in row.cases.iter().enumerate() {
+                let does = mark.cases.get(i).copied().unwrap_or(false);
+                let (fill, pen) = if does {
+                    (accent, ground)
+                } else {
+                    (ground, ink)
+                };
+                g.rect(*cx, *cy, *cw, *ch, ink);
+                g.rect(cx + 1.0, cy + 1.0, cw - 2.0, ch - 2.0, fill);
+                let top = cy + (ch - 7.0 * row.scale) / 2.0;
+                g.text_centred(cx + cw / 2.0, top, row.scale, pen, says);
+                if i == watched {
+                    g.rect(*cx, cy + ch + 2.0, *cw, 3.0, ink);
+                }
+            }
         }
 
         let done = marks.iter().filter(|m| m.proof.is_some()).count();
@@ -198,6 +241,11 @@ impl Paper {
 const TURN_LABEL: &str = "TURN OVER (T)";
 /// How many columns at the end of a row are kept clear for its program.
 const PROOF_COLS: usize = 14;
+/// What stands before a row's boxes, how many columns wide a box is, and the
+/// space between two.
+const CASES_LABEL: &str = "FROM";
+const CASE_COLS: usize = 3;
+const CASE_GAP: f32 = 6.0;
 
 fn inside(x: f32, y: f32, (rx, ry, rw, rh): (f32, f32, f32, f32)) -> bool {
     x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
@@ -313,15 +361,36 @@ fn back(sheet: &Sheet, skin: Skin, (scale, cols, line): (f32, usize, f32)) -> Fa
     let row_cols = cols - (indent / (ADVANCE * scale)).ceil() as usize;
     // A row stops short of the edge, so that the program that did it can
     // stand at the end of its last line.
-    let row = |face: &mut Face, text: &str| {
+    let wide = |chars: usize| chars as f32 * ADVANCE * scale;
+    let row = |face: &mut Face, text: &str, cases: &[&str]| {
         let first_y = face.end;
         let cols = row_cols - PROOF_COLS;
         let end = face.run(x + indent, cols, (scale, line), skin.ink, text);
+        let y = face.end - line;
+        // The boxes stand in a line of their own under the text.
+        let mut boxes = Vec::new();
+        if !cases.is_empty() {
+            face.end += 3.0;
+            let (height, step) = (line + 2.0, wide(CASE_COLS) + CASE_GAP);
+            face.put(x + indent, scale, skin.soft, CASES_LABEL);
+            let left = x + indent + wide(CASES_LABEL.len() + 1);
+            for (i, says) in cases.iter().enumerate() {
+                let at = (
+                    left + i as f32 * step,
+                    face.end - 4.0,
+                    wide(CASE_COLS),
+                    height,
+                );
+                boxes.push((at, says.to_string()));
+            }
+            face.end += height + 8.0;
+        }
         face.rows.push(Row {
             first_y,
-            y: face.end - line,
+            y,
             scale,
             end,
+            cases: boxes,
         });
     };
 
@@ -330,18 +399,18 @@ fn back(sheet: &Sheet, skin: Skin, (scale, cols, line): (f32, usize, f32)) -> Fa
         face.put(x, scale, skin.accent, "GUARANTEE");
         face.end += line + 2.0;
         for claim in &sheet.claims {
-            row(&mut face, claim);
+            row(&mut face, claim, &[]);
         }
         face.end += gap * 0.75;
         face.put(x, scale, skin.accent, "PROVE IT WRONG.");
         face.end += line;
     }
-    if !sheet.tasks.is_empty() {
+    for tasks in &sheet.tasks {
         face.end += gap * 1.5;
-        face.run(x, row_cols, (scale, line), skin.accent, &sheet.brief);
+        face.run(x, cols, (scale, line), skin.accent, &tasks.brief);
         face.end += 2.0;
-        for task in &sheet.tasks {
-            row(&mut face, task);
+        for task in &tasks.rows {
+            row(&mut face, task, &tasks.cases);
         }
     }
     face
@@ -402,6 +471,23 @@ pub mod tests {
             let room = PAPER_X + PAPER_INNER - row.end;
             let program = Gfx::text_width(&format!("  {program}"), row.scale);
             assert!(room >= program, "{title}: row {i}");
+            // Its boxes are on the paper, clear of the foot and each other,
+            // and each holds what it says.
+            for (k, ((x, y, w, h), says)) in row.cases.iter().enumerate() {
+                assert!(*x >= PAPER_X && x + w <= PAPER_X + PAPER_INNER, "{title}");
+                assert!(*y > row.y && y + h + 5.0 <= FOOT_Y, "{title}: row {i}");
+                assert!(
+                    Gfx::text_width(says, row.scale) + 4.0 <= *w,
+                    "{title}: {says}"
+                );
+                if let Some(((px, _, pw, _), _)) = k.checked_sub(1).map(|p| &row.cases[p]) {
+                    assert!(px + pw < *x, "{title}: row {i}");
+                }
+            }
+            if let Some(next) = back.rows.get(i + 1) {
+                let foot = row.cases.iter().map(|((_, y, _, h), _)| y + h + 5.0);
+                assert!(foot.fold(0.0, f32::max) <= next.first_y, "{title}: row {i}");
+            }
         }
     }
 
@@ -425,8 +511,18 @@ pub mod tests {
             text: &["IT VENDS."],
             parts: &[("COIN", "MONEY."), ("LEVER", "REFUND.")],
             claims: vec!["IT NEVER LOSES."],
-            brief: "ORDERS:".to_string(),
-            tasks: vec!["A COIN BACK."],
+            tasks: vec![
+                Tasks {
+                    brief: "ORDERS:".to_string(),
+                    rows: vec!["A COIN BACK."],
+                    cases: vec![],
+                },
+                Tasks {
+                    brief: "FROM ANYWHERE:".to_string(),
+                    rows: vec!["THE DIAL AT 3."],
+                    cases: vec!["0", "1", "2"],
+                },
+            ],
         };
         let skin = Skin {
             ground: rgb(0xffffff),
@@ -435,7 +531,7 @@ pub mod tests {
             accent: rgb(0xff0000),
         };
         let mut paper = Paper::new(&sheet, skin);
-        check(&paper, "A MACHINE", 2, "CCK");
+        check(&paper, "A MACHINE", 3, "CCK");
         let has = |side: &Face, text: &str| side.lines.iter().any(|l| l.text == text);
         let [front, back] = &paper.sides;
         for text in ["IT VENDS.", "COIN", "REFUND.", "1.", "IT NEVER LOSES."] {
@@ -446,8 +542,19 @@ pub mod tests {
         // What a part is for starts clear of the longest name.
         let says = front.lines.iter().find(|l| l.text == "MONEY.").unwrap();
         assert!(says.x >= PAPER_X + Gfx::text_width("LEVER ", says.scale));
+        assert!(has(back, "ORDERS:") && has(back, "FROM ANYWHERE:"));
+        // The last row has a box for each start, which can be picked once
+        // the sheet is turned over, and no other row has any.
+        let boxes: Vec<usize> = back.rows.iter().map(|r| r.cases.len()).collect();
+        assert_eq!(boxes, [0, 0, 3]);
+        let ((x, y, w, h), _) = back.rows[2].cases[1];
+        let middle = (x + w / 2.0, y + h / 2.0);
         assert!(!paper.turned());
+        assert_eq!(paper.case_at(middle.0, middle.1), None);
         paper.show(true);
         assert!(paper.turned());
+        assert_eq!(paper.case_at(middle.0, middle.1), Some(1));
+        assert_eq!(paper.case_at(x - 4.0, middle.1), None);
+        assert!(paper.text().any(|t| t == "2"));
     }
 }

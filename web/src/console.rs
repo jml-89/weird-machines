@@ -23,7 +23,7 @@ use wm_computer::{
 use crate::audio::{Audio, Sound};
 use crate::font::ADVANCE;
 use crate::gfx::{alpha, rgb, Gfx, Rgba, STAGE_H, STAGE_W};
-use crate::paper::{clip, Mark, Paper, Sheet, Skin, TURN_KEY};
+use crate::paper::{clip, Mark, Paper, Sheet, Skin, Tasks, TURN_KEY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -275,14 +275,22 @@ fn sheet(program: &Program) -> Sheet<'_> {
         _ => String::new(),
     };
     let text = |c: &Challenge| c.text;
+    let tasks = Tasks {
+        brief,
+        rows: challenges[claims..].iter().map(text).collect(),
+        cases: Vec::new(),
+    };
     Sheet {
         heading: "SPEC SHEET",
         title: program.title,
         text: program.spec,
         parts: &[],
         claims: challenges[..claims].iter().map(text).collect(),
-        brief,
-        tasks: challenges[claims..].iter().map(text).collect(),
+        tasks: if tasks.rows.is_empty() {
+            Vec::new()
+        } else {
+            vec![tasks]
+        },
     }
 }
 
@@ -886,10 +894,11 @@ impl Console {
                 Mark {
                     done: self.verdicts[i] == Verdict::Broken,
                     proof: proof.map(|tape| tape.iter().map(name).collect()),
+                    cases: Vec::new(),
                 }
             })
             .collect();
-        self.paper.draw(g, &marks);
+        self.paper.draw(g, &marks, 0);
     }
 }
 
