@@ -185,8 +185,6 @@ pub fn level() -> Level {
                 goal: Goal::Round { wheel: TAKINGS },
             },
         ],
-        money: A_COIN,
-        till: None,
         machine: machine(PLACES, false, 0),
         starts: Vec::new(),
     }
@@ -236,16 +234,15 @@ pub(crate) mod tests {
         last
     }
 
-    /// What TAKINGS reads, what the till and the globe hold, how many coins
-    /// wait in the escrow, and what the player is out of pocket.
-    pub(crate) fn stands(s: &Session) -> (u8, u32, u32, usize, i64) {
+    /// What TAKINGS reads, what the till and the globe hold, and how many
+    /// coins wait in the escrow.
+    pub(crate) fn stands(s: &Session) -> (u8, u32, u32, usize) {
         let m = s.machine();
         (
             m.wheel(TAKINGS).pos,
             m.hopper(TILL).count,
             m.hopper(GUMBALLS).count,
             m.chute(ESCROW).holds.len(),
-            s.out_of_pocket(),
         )
     }
 
@@ -262,7 +259,7 @@ pub(crate) mod tests {
         level.starts.clear();
         level.orders.retain(|o| o.goal.is_claim());
         let fresh = Session::new(level);
-        let key = |s: &Session| (s.machine().clone(), s.out_of_pocket());
+        let key = |s: &Session| s.machine().clone();
         let mut seen = HashSet::from([key(&fresh)]);
         let mut todo = vec![fresh];
         let mut sold_out = false;
@@ -287,7 +284,7 @@ pub(crate) mod tests {
     fn a_coin_buys_a_gumball_and_the_lever_hands_a_waiting_coin_back() {
         let mut s = Session::new(level());
         run(&mut s, "C");
-        assert_eq!(stands(&s), (0, 0, STOCK, 1, 1));
+        assert_eq!(stands(&s), (0, 0, STOCK, 1));
         // The escrow has room for one.
         let refused = Event::Refused {
             chute: ESCROW,
@@ -295,13 +292,13 @@ pub(crate) mod tests {
         };
         assert_eq!(run(&mut s, "C").last(), Some(&refused));
         run(&mut s, "L");
-        assert_eq!(stands(&s), (0, 0, STOCK, 0, 0));
+        assert_eq!(stands(&s), (0, 0, STOCK, 0));
         let sold = Event::Drop {
             hopper: GUMBALLS,
             remaining: STOCK - 1,
         };
         assert!(run(&mut s, "CK").contains(&sold));
-        assert_eq!(stands(&s), (1, 1, STOCK - 1, 0, 1));
+        assert_eq!(stands(&s), (1, 1, STOCK - 1, 0));
         // With nothing waiting the knob and the lever find the escrow dry.
         let dry = Event::Dry { chute: ESCROW };
         assert_eq!(run(&mut s, "K").last(), Some(&dry));
@@ -335,10 +332,10 @@ pub(crate) mod tests {
             remaining: 1,
         };
         assert_eq!(events.last(), Some(&back));
-        assert_eq!(stands(&s), (2, 1, 0, 1, 2));
+        assert_eq!(stands(&s), (2, 1, 0, 1));
         assert_eq!(s.verdict(0), Verdict::Falsified);
         run(&mut s, "KKK");
-        assert_eq!(stands(&s), (5, 1, 0, 1, 2));
+        assert_eq!(stands(&s), (5, 1, 0, 1));
         assert_eq!(s.verdict(1), Verdict::Falsified);
         assert_eq!(s.verdict(2), Verdict::Open);
         let round = Event::Wrap {
@@ -349,7 +346,7 @@ pub(crate) mod tests {
         assert_eq!(s.verdict(2), Verdict::Falsified);
         // And the coin is still the player's to take.
         run(&mut s, "L");
-        assert_eq!(stands(&s), (0, 1, 0, 0, 1));
+        assert_eq!(stands(&s), (0, 1, 0, 0));
     }
 
     #[test]
@@ -369,7 +366,7 @@ pub(crate) mod tests {
         mend(&mut l.machine);
         let mut s = Session::new(l.clone());
         run(&mut s, "CKCKKK");
-        assert_eq!(stands(&s), (1, 1, 0, 1, 2));
+        assert_eq!(stands(&s), (1, 1, 0, 1));
         for order in 0..l.orders.len() {
             assert_eq!(shortest(&l, order), None, "{}", l.orders[order].text);
         }

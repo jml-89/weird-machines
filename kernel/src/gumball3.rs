@@ -58,8 +58,6 @@ pub fn level() -> Level {
                 },
             },
         ],
-        money: A_COIN,
-        till: None,
         machine: machine(PLACES, true, 0),
         // As an earlier customer might have left it: the one gumball sold,
         // and TAKINGS wherever they stopped turning.
@@ -104,7 +102,7 @@ mod tests {
     fn the_turn_that_brings_takings_round_keeps_the_coin() {
         let mut s = Session::new(level());
         run(&mut s, "CKCKKKK");
-        assert_eq!(stands(&s), (5, 1, 0, 1, 2));
+        assert_eq!(stands(&s), (5, 1, 0, 1));
         assert_eq!(s.verdict(AUDIT), Verdict::Falsified);
         assert_eq!(s.verdict(EARNED), Verdict::Open);
         let stopped = Event::Blocked {
@@ -115,11 +113,11 @@ mod tests {
             },
         };
         assert_eq!(run(&mut s, "K").last(), Some(&stopped));
-        assert_eq!(stands(&s), (0, 2, 0, 0, 2));
+        assert_eq!(stands(&s), (0, 2, 0, 0));
         assert_eq!(s.verdict(EARNED), Verdict::Falsified);
         let dry = Event::Dry { chute: ESCROW };
         assert_eq!(run(&mut s, "KK").last(), Some(&dry));
-        assert_eq!(stands(&s), (0, 2, 0, 0, 2));
+        assert_eq!(stands(&s), (0, 2, 0, 0));
     }
 
     #[test]
@@ -148,7 +146,7 @@ mod tests {
         run(&mut s, "CKCKKKKKK");
         for start in 0..usize::from(PLACES) {
             s.watch(start);
-            let (takings, _, globe, escrow, _) = stands(&s);
+            let (takings, _, globe, escrow) = stands(&s);
             assert_eq!((takings, globe, escrow), (0, 0, 0), "from {start}");
         }
         run(&mut s, "CKKK");
@@ -180,7 +178,7 @@ mod tests {
         l.starts.iter_mut().for_each(|s| mend(&mut s.machine));
         let mut s = Session::new(l.clone());
         run(&mut s, "CKCKKK");
-        assert_eq!(stands(&s), (1, 1, 0, 1, 2));
+        assert_eq!(stands(&s), (1, 1, 0, 1));
         for order in 0..l.orders.len() {
             assert_eq!(shortest(&l, order), None, "{}", l.orders[order].text);
         }

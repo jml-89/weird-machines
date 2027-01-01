@@ -1,49 +1,12 @@
 //! A level is a machine, the manual that stands beside it, and orders for the
 //! player to fill. The manual says what the machine is for, not how it works:
-//! what each part is meant to do, and a guarantee it is meant to uphold. The
-//! first orders are that guarantee, and it does not hold: each can be broken.
-//! The rest are things to make it do: a payout to get from one working, a
-//! wheel to leave at a reading or to bring round, or one tape that leaves it
-//! there wherever it began. A session is one sitting at it.
+//! what each part is meant to do, and a guarantee it is meant to uphold. Every
+//! part does what is said of it. The first orders are the guarantee, and it
+//! does not hold: each can be broken. The rest are things to make the machine
+//! do: a wheel to leave at a reading or to bring round, or one tape that
+//! leaves it there wherever it began. A session is one sitting at it.
 
-use crate::machine::{Dest, Dir, Event, HopperId, InputId, Kind, Machine, WheelId};
-
-/// One thing that came out of the machine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Item {
-    /// A token released from this hopper.
-    Hopper(HopperId),
-    /// A token of this kind, let back out of a chute.
-    Token(Kind),
-}
-
-/// So many of one thing in a row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Run {
-    pub item: Item,
-    pub count: u32,
-}
-
-/// What came out, in the order it came, as runs.
-pub fn runs(events: &[Event]) -> Vec<Run> {
-    let mut runs: Vec<Run> = Vec::new();
-    for event in events {
-        let item = match *event {
-            Event::Drop { hopper, .. } => Item::Hopper(hopper),
-            Event::Fall {
-                kind,
-                to: Dest::Out,
-                ..
-            } => Item::Token(kind),
-            _ => continue,
-        };
-        match runs.last_mut() {
-            Some(run) if run.item == item => run.count += 1,
-            _ => runs.push(Run { item, count: 1 }),
-        }
-    }
-    runs
-}
+use crate::machine::{Dest, Dir, Event, HopperId, InputId, Machine, WheelId};
 
 /// What has been done to a machine since it was fresh, as far as any goal
 /// cares.
@@ -51,30 +14,19 @@ pub fn runs(events: &[Event]) -> Vec<Run> {
 pub struct Tally {
     /// How many tokens each hopper has released.
     dropped: Vec<u32>,
-    /// For each kind of token, how many more have gone in at a slot than a
-    /// chute has let back out.
-    pocket: Vec<i64>,
-    /// For each hopper, each kind of token a chute has let fall into it.
-    /// Whether, not how many: a hopper cannot say afterwards.
-    took: Vec<Vec<bool>>,
     /// Where each wheel rests.
     reads: Vec<u8>,
     /// For each hopper, how many more tokens it holds than it did.
     gained: Vec<i64>,
-    /// The hopper whose tokens are money, and the kind they are.
-    till: Option<(HopperId, Kind)>,
 }
 
 impl Tally {
-    /// Nothing done yet to `machine`, which is one of `level`'s.
-    pub fn new(level: &Level, machine: &Machine) -> Self {
+    /// Nothing done yet to `machine`.
+    pub fn new(machine: &Machine) -> Self {
         Tally {
             dropped: vec![0; machine.hoppers.len()],
-            pocket: vec![0; machine.kinds.len()],
-            took: vec![vec![false; machine.kinds.len()]; machine.hoppers.len()],
             reads: machine.wheels.iter().map(|w| w.pos).collect(),
             gained: vec![0; machine.hoppers.len()],
-            till: level.till.map(|till| (till, level.money)),
         }
     }
 
@@ -84,25 +36,12 @@ impl Tally {
                 Event::Drop { hopper, .. } => {
                     self.dropped[hopper.0] += 1;
                     self.gained[hopper.0] -= 1;
-                    if let Some((_, money)) = self.till.filter(|&(till, _)| till == hopper) {
-                        self.pocket[money.0] -= 1;
-                    }
                 }
                 Event::Click { wheel, to, .. } => self.reads[wheel.0] = to,
-                Event::Insert { kind, .. } => self.pocket[kind.0] += 1,
                 Event::Fall {
-                    kind,
-                    to: Dest::Out,
-                    ..
-                } => self.pocket[kind.0] -= 1,
-                Event::Fall {
-                    kind,
                     to: Dest::Hopper(hopper),
                     ..
-                } => {
-                    self.took[hopper.0][kind.0] = true;
-                    self.gained[hopper.0] += 1;
-                }
+                } => self.gained[hopper.0] += 1,
                 Event::Pass { hopper, .. } => self.gained[hopper.0] -= 1,
                 _ => {}
             }
@@ -112,11 +51,6 @@ impl Tally {
     /// How many tokens this hopper has released.
     pub fn dropped(&self, hopper: HopperId) -> u32 {
         self.dropped[hopper.0]
-    }
-
-    /// Whether a chute has let a token of this kind fall into this hopper.
-    pub fn took(&self, hopper: HopperId, kind: Kind) -> bool {
-        self.took[hopper.0][kind.0]
     }
 
     /// Where this wheel rests.
@@ -129,36 +63,15 @@ impl Tally {
     pub fn gained(&self, hopper: HopperId) -> i64 {
         self.gained[hopper.0]
     }
-
-    /// How many more tokens of this kind have been put in than have come
-    /// back. Less than nothing when the machine has given more than it got.
-    pub fn out_of_pocket(&self, kind: Kind) -> i64 {
-        self.pocket[kind.0]
-    }
 }
 
-/// What an order asks for. `Price`, `Profit`, `Only`, `Audit` and `Earned`
-/// are things the manual says cannot be done. The rest are things to make the
-/// machine do: a `Pull` is a payout to be got, a `Hold` a reading to leave a
-/// wheel at, and a `Program` one tape that leaves it there from every one of
-/// the level's starts. Those reckon in the level's money, and by what the
-/// player is out of pocket: what they have put in less what has come back.
-/// Money still waiting in a chute is not back yet.
-///
-/// A `Read`, a `Round` and an `Always` are asked of a wheel that is the
-/// machine's own bookkeeping, which no control is meant to set. They reckon
-/// no money: what the wheel reads is all that is asked.
+/// What an order asks for. An `Audit` and an `Earned` are things the manual
+/// says cannot be done. The rest are things to make the machine do, and are
+/// asked of a wheel that is the machine's own bookkeeping, which no control
+/// is meant to set. They reckon no money: what the wheel reads is all that is
+/// asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Goal {
-    /// The manual says each token out of `hopper` costs `each`. Have more out
-    /// than you are out of pocket for.
-    Price { hopper: HopperId, each: u32 },
-    /// The manual says nobody leaves with more money than they came with.
-    /// Do.
-    Profit,
-    /// The manual says nothing but money reaches `hopper`. Have a token of
-    /// another kind fall into it.
-    Only { hopper: HopperId },
     /// The manual says `wheel` reads how many tokens `hopper` has gained
     /// since the machine was built. Have it read anything else.
     Audit { wheel: WheelId, hopper: HopperId },
@@ -169,14 +82,6 @@ pub enum Goal {
         sold: HopperId,
         each: u32,
     },
-    /// Make one working of `input` pay out exactly `runs`, and be nothing
-    /// out of pocket when it has.
-    Pull { input: InputId, runs: Vec<Run> },
-    /// Leave `wheel` resting at `at`, and be nothing out of pocket.
-    Hold { wheel: WheelId, at: u8 },
-    /// The same, by one tape, from every start the level has: the tape is
-    /// worked on each of them, and has to leave every one of them so.
-    Program { wheel: WheelId, at: u8 },
     /// Leave `wheel` resting at `at`.
     Read { wheel: WheelId, at: u8 },
     /// Bring `wheel` forward past its last figure and round to its first.
@@ -190,56 +95,30 @@ impl Goal {
     /// Whether this is part of the guarantee: a thing the manual says cannot
     /// be done.
     pub fn is_claim(&self) -> bool {
-        matches!(
-            self,
-            Goal::Price { .. }
-                | Goal::Profit
-                | Goal::Only { .. }
-                | Goal::Audit { .. }
-                | Goal::Earned { .. }
-        )
+        matches!(self, Goal::Audit { .. } | Goal::Earned { .. })
     }
 
     /// Whether this is one tape to be worked from every start the level has.
     pub fn from_every_start(&self) -> bool {
-        matches!(self, Goal::Program { .. } | Goal::Always { .. })
+        matches!(self, Goal::Always { .. })
     }
 
     /// For a goal that is a reading to leave a wheel at: whether the machine
     /// this tally is of has been left so.
-    fn left(&self, money: Kind, tally: &Tally) -> bool {
+    fn left(&self, tally: &Tally) -> bool {
         match *self {
-            Goal::Hold { wheel, at } | Goal::Program { wheel, at } => {
-                tally.reads(wheel) == at && tally.out_of_pocket(money) <= 0
-            }
             Goal::Read { wheel, at } | Goal::Always { wheel, at } => tally.reads(wheel) == at,
             _ => false,
         }
     }
 
-    /// Whether `input` did this. There is a tally for each of the level's
-    /// starts, of everything done since that machine was fresh, `input`
-    /// included. The first is of the machine as built, and `events` are what
-    /// `input` caused on that one.
-    fn done(&self, money: Kind, input: Option<InputId>, events: &[Event], all: &[Tally]) -> bool {
+    /// Whether this has been done. There is a tally for each of the level's
+    /// starts, of everything done since that machine was fresh. The first is
+    /// of the machine as built, and `events` are what the last input caused
+    /// on that one.
+    fn done(&self, events: &[Event], all: &[Tally]) -> bool {
         let tally = &all[0];
-        let pocket = tally.out_of_pocket(money);
         match self {
-            Goal::Price { hopper, each } => {
-                let out = i64::from(tally.dropped(*hopper));
-                out > 0 && out * i64::from(*each) > pocket
-            }
-            Goal::Profit => pocket < 0,
-            Goal::Only { hopper } => {
-                let kinds = 0..tally.pocket.len();
-                kinds
-                    .map(Kind)
-                    .any(|k| k != money && tally.took(*hopper, k))
-            }
-            Goal::Pull {
-                input: pulled,
-                runs: wanted,
-            } => input == Some(*pulled) && pocket <= 0 && runs(events) == *wanted,
             Goal::Audit { wheel, hopper } => {
                 i64::from(tally.reads(*wheel)) != tally.gained(*hopper)
             }
@@ -254,10 +133,8 @@ impl Goal {
                 };
                 events.contains(&round)
             }
-            Goal::Hold { .. } | Goal::Read { .. } => self.left(money, tally),
-            Goal::Program { .. } | Goal::Always { .. } => {
-                all.iter().all(|tally| self.left(money, tally))
-            }
+            Goal::Read { .. } => self.left(tally),
+            Goal::Always { .. } => all.iter().all(|tally| self.left(tally)),
         }
     }
 }
@@ -283,16 +160,11 @@ pub struct Level {
     pub blurb: &'static str,
     /// The manual: each part the player needs a word for, and what it is
     /// meant to do. It states intent, and leaves how the machine goes about
-    /// it, and where it falls short, to be found out.
+    /// it to be found out.
     pub parts: &'static [(&'static str, &'static str)],
     pub orders: Vec<Order>,
-    /// The kind of token that is money. The rest are worth nothing.
-    pub money: Kind,
-    /// A hopper whose tokens are money, if there is one: what it releases
-    /// comes back to the player.
-    pub till: Option<HopperId>,
     pub machine: Machine,
-    /// Every state a `Program` has to work from, the machine as built first.
+    /// Every state an `Always` has to work from, the machine as built first.
     /// Empty if the level has no such order.
     pub starts: Vec<Start>,
 }
@@ -312,7 +184,7 @@ impl Level {
     fn fresh(&self) -> Vec<(Machine, Tally)> {
         let fresh = |start| {
             let machine = self.begin(start).clone();
-            let tally = Tally::new(self, &machine);
+            let tally = Tally::new(&machine);
             (machine, tally)
         };
         (0..self.begins()).map(fresh).collect()
@@ -332,7 +204,7 @@ pub struct Session {
     level: Level,
     /// The tape so far worked from each of the level's starts: the machine
     /// it has left and the tally of what it did there. The first is the
-    /// machine as built, which every order but a `Program` is judged on.
+    /// machine as built, which every order but an `Always` is judged on.
     runs: Vec<(Machine, Tally)>,
     /// Which of them the player is looking at.
     watched: usize,
@@ -356,7 +228,7 @@ impl Session {
             verdicts: vec![Verdict::Open; orders],
             proofs: vec![None; orders],
         };
-        session.settle(None, &[]);
+        session.settle(&[]);
         session
     }
 
@@ -390,7 +262,7 @@ impl Session {
                 built = events;
             }
         }
-        self.settle(Some(input), &built);
+        self.settle(&built);
         seen
     }
 
@@ -400,7 +272,7 @@ impl Session {
         self.runs = self.level.fresh();
         self.tape.clear();
         self.verdicts.fill(Verdict::Open);
-        self.settle(None, &[]);
+        self.settle(&[]);
     }
 
     /// Which of the level's starts the player is looking at.
@@ -427,13 +299,13 @@ impl Session {
         self.tape.iter().flat_map(press).collect()
     }
 
-    fn settle(&mut self, input: Option<InputId>, events: &[Event]) {
+    fn settle(&mut self, events: &[Event]) {
         let tallies: Vec<Tally> = self.runs.iter().map(|(_, tally)| tally.clone()).collect();
         for (i, order) in self.level.orders.iter().enumerate() {
             if self.verdicts[i] != Verdict::Open {
                 continue;
             }
-            if !order.goal.done(self.level.money, input, events, &tallies) {
+            if !order.goal.done(events, &tallies) {
                 continue;
             }
             self.verdicts[i] = Verdict::Falsified;
@@ -444,13 +316,6 @@ impl Session {
         }
     }
 
-    /// How much money this attempt has put in and not had back, at the
-    /// machine the player is looking at. Less than nothing when the machine
-    /// has given more than it got.
-    pub fn out_of_pocket(&self) -> i64 {
-        self.runs[self.watched].1.out_of_pocket(self.level.money)
-    }
-
     /// For an order that is one tape to be worked from every start: which of
     /// them the tape so far leaves as the order wants. Empty for any other.
     pub fn cases(&self, order: usize) -> Vec<bool> {
@@ -458,7 +323,7 @@ impl Session {
         if !goal.from_every_start() {
             return Vec::new();
         }
-        let left = |(_, tally): &(Machine, Tally)| goal.left(self.level.money, tally);
+        let left = |(_, tally): &(Machine, Tally)| goal.left(tally);
         self.runs.iter().map(left).collect()
     }
 
@@ -485,6 +350,7 @@ pub(crate) const SEARCH_DEPTH: usize = 16;
 /// the level has. `None` if nothing of [`SEARCH_DEPTH`] inputs or fewer does.
 #[cfg(test)]
 pub(crate) fn shortest(level: &Level, order: usize) -> Option<Vec<InputId>> {
+    use crate::machine::Kind;
     use std::collections::{HashSet, VecDeque};
 
     let goal = &level.orders[order].goal;
@@ -504,7 +370,7 @@ pub(crate) fn shortest(level: &Level, order: usize) -> Option<Vec<InputId>> {
         all.iter().map(|(_, tally)| tally.clone()).collect()
     };
     let start: Vec<(Rest, Tally)> = fresh.iter().map(|(m, t)| (rest(m), t.clone())).collect();
-    if goal.done(level.money, None, &[], &tallies(&start)) {
+    if goal.done(&[], &tallies(&start)) {
         return Some(Vec::new());
     }
     let mut machine = level.machine.clone();
@@ -534,7 +400,7 @@ pub(crate) fn shortest(level: &Level, order: usize) -> Option<Vec<InputId>> {
             }
             let mut tape = tape.clone();
             tape.push(input);
-            if goal.done(level.money, Some(input), &built, &tallies(&next)) {
+            if goal.done(&built, &tallies(&next)) {
                 return Some(tape);
             }
             if tape.len() < SEARCH_DEPTH && seen.insert(next.clone()) {

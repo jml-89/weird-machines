@@ -2,7 +2,6 @@
 //! that passes the player's inputs to the kernel and shows what came of them.
 
 mod audio;
-mod console;
 mod font;
 mod gfx;
 mod menu;
@@ -97,7 +96,7 @@ impl App {
             Some(index) => {
                 let scenario = &mut self.scenarios[index];
                 scenario.update(dt, &self.audio);
-                self.gfx.begin(w, h, scenario.ground());
+                self.gfx.begin(w, h, menu::GROUND);
                 scenario.draw(&mut self.gfx);
                 menu::draw_back(&mut self.gfx);
             }

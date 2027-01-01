@@ -6,8 +6,6 @@ use wm_kernel::Dir;
 #[derive(Clone, Copy)]
 pub enum Sound {
     Coin,
-    /// Something that is not a coin going into the slot.
-    Slug,
     /// A token falling into a box inside the machine.
     Keep,
     /// A token going back up out of a box into the chute.
@@ -68,7 +66,6 @@ impl Audio {
                 tone(Sine, 2637.0, 2637.0, 0.0, 0.18, 0.14),
                 tone(Sine, 3951.0, 3951.0, 0.03, 0.24, 0.09),
             ],
-            Sound::Slug => vec![tone(Triangle, 880.0, 620.0, 0.0, 0.12, 0.14)],
             Sound::Keep => vec![
                 tone(Sine, 1760.0, 1320.0, 0.0, 0.08, 0.08),
                 tone(Sine, 140.0, 90.0, 0.06, 0.1, 0.2),
