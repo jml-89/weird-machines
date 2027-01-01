@@ -1,15 +1,18 @@
-//! Registers, queues, stores and rules, and the one function that runs them.
+//! Chips, the wires between them, and the one function that runs them.
 //!
-//! This is the weird-machines engine wearing plain computer clothes. It is the
-//! same kind of device as the kernel's clockwork — a ring counter is a wheel, a
-//! blind queue is a chute, an untyped store is a hopper, a guarded rule is a
-//! linkage — but named as the thing it has been all along.
+//! A device is a handful of chips. Each chip owns registers and stores and a
+//! few rules; chips reach each other only over a queue of words or a signal
+//! line. A rule can test one value of one register, and nothing else.
 
 use std::collections::VecDeque;
 
-/// Ticks and pops one press may set off before the device is declared hung. A
-/// rule table can describe a cascade that never settles; this bounds it.
+/// Ticks, reads and signals one press may set off before the device is
+/// declared hung. A rule table can describe a cascade that never settles;
+/// this bounds it.
 pub const STEP_LIMIT: u32 = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ChipId(pub usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RegId(pub usize);
@@ -23,6 +26,9 @@ pub struct ButtonId(pub usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct QueueId(pub usize);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LineId(pub usize);
+
 /// What a word is: its place among the device's `tags`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Tag(pub usize);
@@ -33,40 +39,34 @@ pub enum Dir {
     Down,
 }
 
-/// A counter of `modulus` values, resting at `value`. Arithmetic wraps.
+/// A counter of `modulus` values on one chip, resting at `value`. Arithmetic
+/// wraps.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Reg {
     pub name: &'static str,
+    pub chip: ChipId,
     pub modulus: u8,
     pub value: u8,
 }
 
-/// A bank of indistinguishable words, released one at a time. A word that
-/// falls into one is from then on like every other in it: its tag is lost.
+/// A bank of indistinguishable words on one chip. Words are kept in it one at
+/// a time and released from it, out of the device, one at a time.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Store {
     pub name: &'static str,
+    pub chip: ChipId,
     pub count: u32,
 }
 
-/// A FIFO that keeps its words, and each one's tag, in the order they arrived.
-/// Only the front may leave. The queue lets it go without reading it: a rule
-/// can feel its tag only once it has left.
+/// A FIFO between chips. It keeps its words in the order they arrived, has
+/// room for `cap` of them and refuses any more. Only the front can be read,
+/// and reading it takes it off.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Queue {
     pub name: &'static str,
-    /// How many words it has room for.
     pub cap: usize,
     /// What waits in it, the first in at the front.
     pub words: VecDeque<Tag>,
-}
-
-/// Where a word that leaves a queue goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Dest {
-    Store(StoreId),
-    /// Out of the device, to whoever is working it.
-    Out,
 }
 
 /// One value of one register: all a guard can test.
@@ -82,12 +82,10 @@ pub enum Trigger {
     Press(ButtonId),
     /// This register wrapped past its end going this way.
     Wrap { reg: RegId, dir: Dir },
-    /// A word of this tag left this queue.
-    Popped { queue: QueueId, tag: Tag },
-    /// A word out of a queue arrived here. Its tag cannot be felt.
-    Arrived { at: Dest },
-    /// This queue was asked for a word and had none.
-    Empty { queue: QueueId },
+    /// This line was signalled.
+    Signal(LineId),
+    /// A word of this tag was read off the front of this queue.
+    Read { queue: QueueId, tag: Tag },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -97,32 +95,35 @@ pub enum Op {
         dir: Dir,
         by: u8,
     },
-    /// Release one word from the store straight out of the device.
-    Dispense {
-        store: StoreId,
-    },
-    /// Put a word of this tag in at the back of the queue.
+    /// Put a word of this tag in at the back of the queue, if it has room.
     Push {
         queue: QueueId,
         tag: Tag,
     },
-    /// Let the queue's front word leave, to `to`.
-    Pop {
+    /// Read the queue's front word, taking it off.
+    Read {
         queue: QueueId,
-        to: Dest,
     },
-    /// Take a word out of the store and put it in at the back of the queue.
-    /// The store cannot say what it was, so it goes in as `tag`.
-    Move {
+    Signal(LineId),
+    /// Keep one more word in the store.
+    Keep {
         store: StoreId,
-        queue: QueueId,
+    },
+    /// Release one word from the store, out of the device.
+    Release {
+        store: StoreId,
+    },
+    /// Send a word of this tag out of the device, to whoever is working it.
+    Echo {
         tag: Tag,
     },
 }
 
-/// When `on` happens, and no condition in `unless` holds, apply `ops` in order.
+/// A rule of `chip`: when `on` happens, and no condition in `unless` holds,
+/// apply `ops` in order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Rule {
+    pub chip: ChipId,
     pub on: Trigger,
     pub unless: Vec<Cond>,
     pub ops: Vec<Op>,
@@ -154,8 +155,35 @@ pub enum Event {
         reg: RegId,
         dir: Dir,
     },
+    /// A word went into this queue.
+    Push {
+        queue: QueueId,
+        tag: Tag,
+    },
+    /// The queue was full, and the word was lost.
+    Full {
+        queue: QueueId,
+        tag: Tag,
+    },
+    /// The queue's front word was read off it.
+    Read {
+        queue: QueueId,
+        tag: Tag,
+    },
+    /// A word was called for, and the queue had none.
+    Empty {
+        queue: QueueId,
+    },
+    Signal {
+        line: LineId,
+    },
+    /// The store kept another word, and now holds `count`.
+    Kept {
+        store: StoreId,
+        count: u32,
+    },
     /// A word was released from this store, out of the device.
-    Dispensed {
+    Released {
         store: StoreId,
         remaining: u32,
     },
@@ -163,32 +191,9 @@ pub enum Event {
     Starved {
         store: StoreId,
     },
-    /// A word went into this queue.
-    Push {
-        queue: QueueId,
+    /// A word of this tag was sent out of the device.
+    Echo {
         tag: Tag,
-    },
-    /// The queue was full, and the word came straight back.
-    Full {
-        queue: QueueId,
-        tag: Tag,
-    },
-    /// The queue's front word left it and arrived at `to`.
-    Pop {
-        queue: QueueId,
-        tag: Tag,
-        to: Dest,
-    },
-    /// A word was called for, and the queue had none.
-    Empty {
-        queue: QueueId,
-    },
-    /// The store gave a word up into the queue, as one of this tag.
-    Move {
-        store: StoreId,
-        queue: QueueId,
-        tag: Tag,
-        remaining: u32,
     },
     /// The cascade did not settle within [`STEP_LIMIT`] steps and was stopped.
     Hung,
@@ -196,9 +201,12 @@ pub enum Event {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Device {
+    pub chips: Vec<&'static str>,
     pub regs: Vec<Reg>,
     pub stores: Vec<Store>,
     pub queues: Vec<Queue>,
+    /// The name of each signal line.
+    pub lines: Vec<&'static str>,
     /// The name of each tag a word can carry.
     pub tags: Vec<&'static str>,
     pub buttons: Vec<&'static str>,
@@ -222,7 +230,8 @@ impl Device {
     pub fn press(&mut self, button: ButtonId) -> Vec<Event> {
         let mut events = vec![Event::Press { button }];
         let mut pending = VecDeque::from([Trigger::Press(button)]);
-        // Ticks and pops so far: everything that could go on for ever.
+        // Ticks, reads and signals so far: everything that could go on for
+        // ever.
         let mut steps = 0u32;
 
         while let Some(trigger) = pending.pop_front() {
@@ -236,27 +245,21 @@ impl Device {
                 }
                 events.push(Event::Fired { rule: i });
                 for e in 0..self.rules[i].ops.len() {
-                    match self.rules[i].ops[e] {
-                        Op::Add { reg, dir, by: n } => {
-                            for _ in 0..n {
-                                if steps == STEP_LIMIT {
-                                    events.push(Event::Hung);
-                                    return events;
-                                }
-                                steps += 1;
+                    let op = self.rules[i].ops[e];
+                    let costs = match op {
+                        Op::Add { by, .. } => u32::from(by),
+                        Op::Read { .. } | Op::Signal(_) => 1,
+                        _ => 0,
+                    };
+                    if steps + costs > STEP_LIMIT {
+                        events.push(Event::Hung);
+                        return events;
+                    }
+                    steps += costs;
+                    match op {
+                        Op::Add { reg, dir, by } => {
+                            for _ in 0..by {
                                 self.tick(reg, dir, &mut events, &mut pending);
-                            }
-                        }
-                        Op::Dispense { store } => {
-                            let s = &mut self.stores[store.0];
-                            if s.count == 0 {
-                                events.push(Event::Starved { store });
-                            } else {
-                                s.count -= 1;
-                                events.push(Event::Dispensed {
-                                    store,
-                                    remaining: s.count,
-                                });
                             }
                         }
                         Op::Push { queue, tag } => {
@@ -268,45 +271,38 @@ impl Device {
                                 events.push(Event::Push { queue, tag });
                             }
                         }
-                        Op::Pop { queue, to } => {
-                            if steps == STEP_LIMIT {
-                                events.push(Event::Hung);
-                                return events;
+                        Op::Read { queue } => match self.queues[queue.0].words.pop_front() {
+                            Some(tag) => {
+                                events.push(Event::Read { queue, tag });
+                                pending.push_back(Trigger::Read { queue, tag });
                             }
-                            steps += 1;
-                            match self.queues[queue.0].words.pop_front() {
-                                Some(tag) => {
-                                    if let Dest::Store(store) = to {
-                                        self.stores[store.0].count += 1;
-                                    }
-                                    events.push(Event::Pop { queue, tag, to });
-                                    pending.push_back(Trigger::Popped { queue, tag });
-                                    pending.push_back(Trigger::Arrived { at: to });
-                                }
-                                None => {
-                                    events.push(Event::Empty { queue });
-                                    pending.push_back(Trigger::Empty { queue });
-                                }
-                            }
+                            None => events.push(Event::Empty { queue }),
+                        },
+                        Op::Signal(line) => {
+                            events.push(Event::Signal { line });
+                            pending.push_back(Trigger::Signal(line));
                         }
-                        Op::Move { store, queue, tag } => {
+                        Op::Keep { store } => {
                             let s = &mut self.stores[store.0];
-                            let q = &mut self.queues[queue.0];
+                            s.count += 1;
+                            events.push(Event::Kept {
+                                store,
+                                count: s.count,
+                            });
+                        }
+                        Op::Release { store } => {
+                            let s = &mut self.stores[store.0];
                             if s.count == 0 {
                                 events.push(Event::Starved { store });
-                            } else if q.words.len() == q.cap {
-                                events.push(Event::Full { queue, tag });
                             } else {
                                 s.count -= 1;
-                                q.words.push_back(tag);
-                                events.push(Event::Move {
+                                events.push(Event::Released {
                                     store,
-                                    queue,
-                                    tag,
                                     remaining: s.count,
                                 });
                             }
                         }
+                        Op::Echo { tag } => events.push(Event::Echo { tag }),
                     }
                 }
             }
@@ -351,59 +347,78 @@ impl Device {
 mod tests {
     use super::*;
 
+    const CHIP: ChipId = ChipId(0);
+    const BUS: QueueId = QueueId(0);
+    const GO: ButtonId = ButtonId(0);
+
+    fn rule(on: Trigger, unless: &[Cond], ops: &[Op]) -> Rule {
+        Rule {
+            chip: CHIP,
+            on,
+            unless: unless.to_vec(),
+            ops: ops.to_vec(),
+        }
+    }
+
     fn reg(name: &'static str, modulus: u8, value: u8) -> Reg {
         Reg {
             name,
+            chip: CHIP,
             modulus,
             value,
         }
     }
 
-    /// Two registers and a carry: the low register wrapping steps the high one.
-    fn counter(low: u8, high: u8) -> Device {
+    fn device(regs: Vec<Reg>, words: &[usize], rules: Vec<Rule>) -> Device {
         Device {
-            regs: vec![reg("low", 10, low), reg("high", 10, high)],
-            stores: vec![],
-            queues: vec![],
-            tags: vec![],
-            buttons: vec!["count"],
-            rules: vec![
-                Rule {
-                    on: Trigger::Press(ButtonId(0)),
-                    unless: vec![],
-                    ops: vec![Op::Add {
-                        reg: RegId(0),
-                        dir: Dir::Up,
-                        by: 1,
-                    }],
-                },
-                Rule {
-                    on: Trigger::Wrap {
-                        reg: RegId(0),
-                        dir: Dir::Up,
-                    },
-                    unless: vec![],
-                    ops: vec![Op::Add {
-                        reg: RegId(1),
-                        dir: Dir::Up,
-                        by: 1,
-                    }],
-                },
-            ],
+            chips: vec!["chip"],
+            regs,
+            stores: vec![Store {
+                name: "bank",
+                chip: CHIP,
+                count: 1,
+            }],
+            queues: vec![Queue {
+                name: "bus",
+                cap: 3,
+                words: words.iter().map(|&t| Tag(t)).collect(),
+            }],
+            lines: vec!["next"],
+            tags: vec!["a", "b"],
+            buttons: vec!["go"],
+            rules,
         }
     }
 
+    fn add(reg: usize, dir: Dir, by: u8) -> Op {
+        Op::Add {
+            reg: RegId(reg),
+            dir,
+            by,
+        }
+    }
+
+    /// Two registers and a carry: the units wrapping steps the tens.
     #[test]
     fn a_wrap_carries_into_the_next_register() {
-        let mut d = counter(9, 3);
-        let events = d.press(ButtonId(0));
+        let carry = Trigger::Wrap {
+            reg: RegId(0),
+            dir: Dir::Up,
+        };
+        let mut d = device(
+            vec![reg("units", 10, 9), reg("tens", 10, 3)],
+            &[],
+            vec![
+                rule(Trigger::Press(GO), &[], &[add(0, Dir::Up, 1)]),
+                rule(carry, &[], &[add(1, Dir::Up, 1)]),
+            ],
+        );
+        let events = d.press(GO);
         assert_eq!((d.regs[0].value, d.regs[1].value), (0, 4));
         assert_eq!(
             events,
             vec![
-                Event::Press {
-                    button: ButtonId(0)
-                },
+                Event::Press { button: GO },
                 Event::Fired { rule: 0 },
                 Event::Tick {
                     reg: RegId(0),
@@ -427,252 +442,165 @@ mod tests {
     }
 
     #[test]
-    fn no_wrap_no_carry() {
-        let mut d = counter(4, 3);
-        d.press(ButtonId(0));
-        assert_eq!((d.regs[0].value, d.regs[1].value), (5, 3));
-    }
-
-    /// A wrap is answered only after the rule that caused it has finished, and
-    /// its conditions feel where the registers rest then, not where they were
-    /// as the register came round.
-    #[test]
-    fn a_wrap_waits_for_the_rule_that_caused_it() {
-        let (a, b) = (RegId(0), RegId(1));
-        let up = |reg| Op::Add {
-            reg,
-            dir: Dir::Up,
-            by: 1,
-        };
-        let guard = Cond { reg: b, is: 1 };
-        let mut d = Device {
-            regs: vec![reg("a", 2, 1), reg("b", 10, 0)],
-            stores: vec![],
-            queues: vec![],
-            tags: vec![],
-            buttons: vec!["go"],
-            rules: vec![
-                Rule {
-                    on: Trigger::Press(ButtonId(0)),
-                    unless: vec![],
-                    ops: vec![up(a), up(b)],
-                },
-                Rule {
-                    on: Trigger::Wrap {
-                        reg: a,
-                        dir: Dir::Up,
-                    },
-                    unless: vec![guard],
-                    ops: vec![up(b)],
-                },
-            ],
-        };
-        let events = d.press(ButtonId(0));
-        // Had the wrap been answered at once, b would have been at 0, the
-        // guard clear, and b stepped twice.
-        assert_eq!(d.regs[1].value, 1);
-        let blocked = Event::Blocked { rule: 1, by: guard };
-        assert_eq!(events.last(), Some(&blocked));
-    }
-
-    #[test]
-    fn a_cascade_that_never_settles_hangs() {
-        // A two-value register whose wrap winds it round again, for ever.
-        let mut d = Device {
-            regs: vec![reg("r", 2, 0)],
-            stores: vec![],
-            queues: vec![],
-            tags: vec![],
-            buttons: vec!["go"],
-            rules: vec![
-                Rule {
-                    on: Trigger::Press(ButtonId(0)),
-                    unless: vec![],
-                    ops: vec![Op::Add {
-                        reg: RegId(0),
-                        dir: Dir::Up,
-                        by: 2,
-                    }],
-                },
-                Rule {
-                    on: Trigger::Wrap {
-                        reg: RegId(0),
-                        dir: Dir::Up,
-                    },
-                    unless: vec![],
-                    ops: vec![Op::Add {
-                        reg: RegId(0),
-                        dir: Dir::Up,
-                        by: 2,
-                    }],
-                },
-            ],
-        };
-        let events = d.press(ButtonId(0));
-        assert_eq!(events.last(), Some(&Event::Hung));
-        let ticks = events
-            .iter()
-            .filter(|e| matches!(e, Event::Tick { .. }))
-            .count();
-        assert_eq!(ticks as u32, STEP_LIMIT);
-    }
-
-    const LINE: QueueId = QueueId(0);
-    const BIN: StoreId = StoreId(0);
-    const PLAIN: Tag = Tag(0);
-    const ODD: Tag = Tag(1);
-
-    /// A queue with room for two, a store under it, and a register that an odd
-    /// word leaving the queue steps. Buttons 0 and 1 load a plain word and an
-    /// odd one, 2 lets one fall into the store and 3 lets one out.
-    fn line() -> Device {
-        let on = |button, op| Rule {
-            on: Trigger::Press(ButtonId(button)),
-            unless: vec![],
-            ops: vec![op],
-        };
-        let put = |tag| Op::Push { queue: LINE, tag };
-        let pop = |to| Op::Pop { queue: LINE, to };
-        let count = |reg| Op::Add {
-            reg: RegId(reg),
-            dir: Dir::Up,
-            by: 1,
-        };
-        let then = |trigger, reg| Rule {
-            on: trigger,
-            unless: vec![],
-            ops: vec![count(reg)],
-        };
-        Device {
-            regs: vec![reg("odd", 10, 0), reg("out", 10, 0), reg("dry", 10, 0)],
-            stores: vec![Store {
-                name: "bin",
-                count: 0,
-            }],
-            queues: vec![Queue {
-                name: "line",
-                cap: 2,
-                words: VecDeque::new(),
-            }],
-            tags: vec!["plain", "odd"],
-            buttons: vec!["plain", "odd", "keep", "back"],
-            rules: vec![
-                on(0, put(PLAIN)),
-                on(1, put(ODD)),
-                on(2, pop(Dest::Store(BIN))),
-                on(3, pop(Dest::Out)),
-                then(
-                    Trigger::Popped {
-                        queue: LINE,
-                        tag: ODD,
-                    },
-                    0,
-                ),
-                then(Trigger::Arrived { at: Dest::Out }, 1),
-                then(Trigger::Empty { queue: LINE }, 2),
-            ],
-        }
-    }
-
-    #[test]
-    fn a_queue_gives_up_its_words_in_the_order_they_came() {
-        let mut d = line();
-        d.press(ButtonId(1));
-        d.press(ButtonId(0));
-        let popped = |tag, to| Event::Pop {
-            queue: LINE,
-            tag,
-            to,
-        };
-        assert!(d
-            .press(ButtonId(2))
-            .contains(&popped(ODD, Dest::Store(BIN))));
-        assert!(d.press(ButtonId(3)).contains(&popped(PLAIN, Dest::Out)));
-        // The store has the odd word now, and cannot say it was odd.
-        assert_eq!(d.stores[0].count, 1);
-        // Felt as it left: one odd word. Felt arriving outside: one word.
-        assert_eq!((d.regs[0].value, d.regs[1].value), (1, 1));
-    }
-
-    #[test]
-    fn a_full_queue_refuses_and_an_empty_one_runs_dry() {
-        let mut d = line();
-        d.press(ButtonId(0));
-        d.press(ButtonId(0));
-        let full = Event::Full {
-            queue: LINE,
-            tag: ODD,
-        };
-        assert_eq!(d.press(ButtonId(1)).last(), Some(&full));
-        assert_eq!(d.queues[0].words, [PLAIN, PLAIN]);
-        d.press(ButtonId(3));
-        d.press(ButtonId(3));
-        assert_eq!(d.regs[2].value, 0);
-        assert!(d.press(ButtonId(3)).contains(&Event::Empty { queue: LINE }));
-        assert_eq!(d.regs[2].value, 1);
-    }
-
-    /// What falls into the store comes back up the queue as a plain word,
-    /// whatever it was, and goes in behind what already waits.
-    #[test]
-    fn a_store_gives_up_what_it_cannot_tell_apart() {
-        let mut d = line();
-        d.buttons.push("up");
-        d.rules.push(Rule {
-            on: Trigger::Press(ButtonId(4)),
-            unless: vec![],
-            ops: vec![Op::Move {
-                store: BIN,
-                queue: LINE,
-                tag: PLAIN,
-            }],
-        });
-        assert_eq!(
-            d.press(ButtonId(4)).last(),
-            Some(&Event::Starved { store: BIN })
+    fn counting_down_past_nothing_borrows() {
+        let mut d = device(
+            vec![reg("r", 3, 0)],
+            &[],
+            vec![rule(Trigger::Press(GO), &[], &[add(0, Dir::Down, 1)])],
         );
-        d.press(ButtonId(1));
-        d.press(ButtonId(2));
-        d.press(ButtonId(1));
-        let moved = Event::Move {
-            store: BIN,
-            queue: LINE,
-            tag: PLAIN,
-            remaining: 0,
+        let events = d.press(GO);
+        assert_eq!(d.regs[0].value, 2);
+        let borrowed = Event::Wrap {
+            reg: RegId(0),
+            dir: Dir::Down,
         };
-        assert_eq!(d.press(ButtonId(4)).last(), Some(&moved));
-        assert_eq!(d.queues[0].words, [ODD, PLAIN]);
-        // With the queue full the word stays where it was.
-        d.stores[0].count = 1;
-        let full = Event::Full {
-            queue: LINE,
-            tag: PLAIN,
-        };
-        assert_eq!(d.press(ButtonId(4)).last(), Some(&full));
-        assert_eq!(d.stores[0].count, 1);
+        assert!(events.contains(&borrowed));
     }
 
     #[test]
-    fn a_queue_that_is_asked_for_ever_hangs() {
-        // Running dry asks again.
-        let mut d = line();
-        d.rules.push(Rule {
-            on: Trigger::Empty { queue: LINE },
-            unless: vec![],
-            ops: vec![Op::Pop {
-                queue: LINE,
-                to: Dest::Out,
-            }],
-        });
-        d.regs.truncate(2);
-        d.rules.retain(|r| {
-            r.ops
-                != [Op::Add {
-                    reg: RegId(2),
-                    dir: Dir::Up,
-                    by: 1,
-                }]
-        });
-        assert_eq!(d.press(ButtonId(3)).last(), Some(&Event::Hung));
+    fn a_guard_stops_its_rule_and_says_which_value_did() {
+        let at_one = Cond {
+            reg: RegId(0),
+            is: 1,
+        };
+        let mut d = device(
+            vec![reg("r", 2, 0)],
+            &[],
+            vec![rule(Trigger::Press(GO), &[at_one], &[add(0, Dir::Up, 1)])],
+        );
+        assert!(d.press(GO).contains(&Event::Fired { rule: 0 }));
+        let stopped = Event::Blocked {
+            rule: 0,
+            by: at_one,
+        };
+        assert_eq!(d.press(GO), [Event::Press { button: GO }, stopped]);
+        assert_eq!(d.regs[0].value, 1);
+    }
+
+    /// Rules that answer the same trigger are tried in the order of the
+    /// table, and a later one sees what an earlier one did.
+    #[test]
+    fn a_later_rule_sees_what_an_earlier_one_did() {
+        let at_one = Cond {
+            reg: RegId(0),
+            is: 1,
+        };
+        let mut d = device(
+            vec![reg("r", 2, 0), reg("seen", 2, 0)],
+            &[],
+            vec![
+                rule(Trigger::Press(GO), &[], &[add(0, Dir::Up, 1)]),
+                rule(Trigger::Press(GO), &[at_one], &[add(1, Dir::Up, 1)]),
+            ],
+        );
+        d.press(GO);
+        assert_eq!(d.regs[1].value, 0);
+    }
+
+    #[test]
+    fn a_full_queue_loses_the_word() {
+        let push = |t| Op::Push {
+            queue: BUS,
+            tag: Tag(t),
+        };
+        let mut d = device(
+            vec![],
+            &[0, 0],
+            vec![rule(Trigger::Press(GO), &[], &[push(1), push(0)])],
+        );
+        let events = d.press(GO);
+        let lost = Event::Full {
+            queue: BUS,
+            tag: Tag(0),
+        };
+        assert_eq!(events.last(), Some(&lost));
+        assert_eq!(d.queues[0].words, [Tag(0), Tag(0), Tag(1)]);
+    }
+
+    /// A read takes the front word off, and only then can a rule tell what
+    /// it was.
+    #[test]
+    fn words_are_read_in_the_order_they_came() {
+        let read = |t| Trigger::Read {
+            queue: BUS,
+            tag: Tag(t),
+        };
+        let next = Op::Signal(LineId(0));
+        let mut d = device(
+            vec![reg("as", 4, 0), reg("bs", 4, 0)],
+            &[1, 0, 1],
+            vec![
+                rule(Trigger::Press(GO), &[], &[next]),
+                rule(Trigger::Signal(LineId(0)), &[], &[Op::Read { queue: BUS }]),
+                rule(read(0), &[], &[add(0, Dir::Up, 1), next]),
+                rule(read(1), &[], &[add(1, Dir::Up, 1), next]),
+            ],
+        );
+        let events = d.press(GO);
+        let tags: Vec<usize> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Read { tag, .. } => Some(tag.0),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tags, [1, 0, 1]);
+        assert_eq!((d.regs[0].value, d.regs[1].value), (1, 2));
+        // The read that found nothing ends it.
+        assert_eq!(events.last(), Some(&Event::Empty { queue: BUS }));
+    }
+
+    #[test]
+    fn a_store_keeps_and_releases_and_runs_out() {
+        let bank = StoreId(0);
+        let ops = [
+            Op::Keep { store: bank },
+            Op::Release { store: bank },
+            Op::Release { store: bank },
+            Op::Release { store: bank },
+            Op::Echo { tag: Tag(1) },
+        ];
+        let mut d = device(vec![], &[], vec![rule(Trigger::Press(GO), &[], &ops)]);
+        let events = d.press(GO);
+        assert_eq!(
+            events[2..],
+            [
+                Event::Kept {
+                    store: bank,
+                    count: 2
+                },
+                Event::Released {
+                    store: bank,
+                    remaining: 1
+                },
+                Event::Released {
+                    store: bank,
+                    remaining: 0
+                },
+                Event::Starved { store: bank },
+                Event::Echo { tag: Tag(1) },
+            ]
+        );
+    }
+
+    /// A line that signals itself never settles; the device stops it.
+    #[test]
+    fn a_cascade_that_never_settles_is_stopped() {
+        let next = Op::Signal(LineId(0));
+        let mut d = device(
+            vec![],
+            &[],
+            vec![
+                rule(Trigger::Press(GO), &[], &[next]),
+                rule(Trigger::Signal(LineId(0)), &[], &[next]),
+            ],
+        );
+        let events = d.press(GO);
+        assert_eq!(events.last(), Some(&Event::Hung));
+        let signals = events
+            .iter()
+            .filter(|e| matches!(e, Event::Signal { .. }))
+            .count();
+        assert_eq!(signals as u32, STEP_LIMIT);
     }
 }

@@ -8,10 +8,12 @@
 //! every linkage as a rod from what works it to what it moves. A rod lights
 //! when its linkage works.
 //!
-//! Nothing here is particular to one machine. Parts are found and laid out
-//! from the machine's own table; the only thing taken on trust is an input's
-//! name, which picks how its control is drawn, unless the table shows it to
-//! be a slot.
+//! No machine is named here. Parts are found and laid out from the machine's
+//! own table; the only thing taken on trust is an input's name, which picks
+//! how its control is drawn, unless the table shows it to be a slot. But the
+//! cabinet has room for two slots, one chute with one hopper under it, and
+//! three dials, which is the one machine there is. The tests fail a machine
+//! that needs more.
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;

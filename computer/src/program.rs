@@ -1,15 +1,16 @@
-//! A program is a device, the spec sheet that describes it, and challenges:
-//! things the spec says cannot be done, for the operator to do. A session is
-//! one sitting at the device.
+//! A program is a device, the spec sheet that describes it, and challenges
+//! for the operator. The spec is true. Some challenges are its guarantee,
+//! which is not: things it says cannot be done. The rest name what one press
+//! is to be made to put out. A session is one sitting at the device.
 
-use crate::device::{ButtonId, Dest, Device, Event, StoreId, Tag};
+use crate::device::{ButtonId, Device, Event, StoreId, Tag};
 
 /// One thing that came out of the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     /// A word released from this store.
     Store(StoreId),
-    /// A word of this tag, let back out of a queue.
+    /// A word of this tag, echoed back.
     Word(Tag),
 }
 
@@ -25,10 +26,8 @@ pub fn runs(events: &[Event]) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     for event in events {
         let item = match *event {
-            Event::Dispensed { store, .. } => Item::Store(store),
-            Event::Pop {
-                tag, to: Dest::Out, ..
-            } => Item::Word(tag),
+            Event::Released { store, .. } => Item::Store(store),
+            Event::Echo { tag } => Item::Word(tag),
             _ => continue,
         };
         match runs.last_mut() {
@@ -43,32 +42,37 @@ pub fn runs(events: &[Event]) -> Vec<Run> {
 /// cares.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tally {
+    /// How many times each button has been pressed.
+    pressed: Vec<u32>,
     /// How many words each store has released.
     released: Vec<u32>,
-    /// For each tag, how many more words of it have been fed into a queue at a
-    /// button than a queue has let back out.
-    held: Vec<i64>,
+    /// How many words of each tag have been echoed back.
+    echoed: Vec<u32>,
 }
 
 impl Tally {
     pub fn new(device: &Device) -> Self {
         Tally {
+            pressed: vec![0; device.buttons.len()],
             released: vec![0; device.stores.len()],
-            held: vec![0; device.tags.len()],
+            echoed: vec![0; device.tags.len()],
         }
     }
 
     fn note(&mut self, events: &[Event]) {
         for event in events {
             match *event {
-                Event::Dispensed { store, .. } => self.released[store.0] += 1,
-                Event::Push { tag, .. } => self.held[tag.0] += 1,
-                Event::Pop {
-                    tag, to: Dest::Out, ..
-                } => self.held[tag.0] -= 1,
+                Event::Press { button } => self.pressed[button.0] += 1,
+                Event::Released { store, .. } => self.released[store.0] += 1,
+                Event::Echo { tag } => self.echoed[tag.0] += 1,
                 _ => {}
             }
         }
+    }
+
+    /// How many times this button has been pressed, whatever came of it.
+    pub fn pressed(&self, button: ButtonId) -> u32 {
+        self.pressed[button.0]
     }
 
     /// How many words this store has released.
@@ -76,52 +80,65 @@ impl Tally {
         self.released[store.0]
     }
 
-    /// How many more words of this tag have been fed in than have come back.
-    /// Less than nothing when the device has returned more than it was given.
-    pub fn held(&self, tag: Tag) -> i64 {
-        self.held[tag.0]
+    /// How many words of this tag have been echoed back.
+    pub fn echoed(&self, tag: Tag) -> u32 {
+        self.echoed[tag.0]
     }
 }
 
-/// Something the spec sheet says cannot be done. Every goal reckons in the
-/// program's `conserved` tag, and by how many of those words are held: what
-/// has been fed in less what has come back. Words still waiting in a queue are
-/// not back yet.
+/// What the spec says a word out of `store` takes: `each` presses of
+/// `button`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Price {
+    pub store: StoreId,
+    pub each: u32,
+    pub button: ButtonId,
+}
+
+impl Price {
+    /// Whether the store has released more than has been paid for.
+    fn beaten(&self, tally: &Tally) -> bool {
+        tally.released(self.store) * self.each > tally.pressed(self.button)
+    }
+}
+
+/// What a challenge asks for. All but `Burst` are things the spec sheet says
+/// cannot be done; a `Burst` is an output to be got, at less than the price.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Goal {
-    /// The spec says each word out of `store` costs `each` conserved words.
-    /// Get more out than you are holding in for.
-    Cost { store: StoreId, each: u32 },
-    /// The spec says the conserved words are conserved: you never get back
-    /// more than you fed in. Get back more.
-    Gain,
-    /// Make one press of `button` emit exactly `runs`, holding no conserved
-    /// words when it has.
+    /// The spec names a price. Have more out than has been paid for.
+    Underpay,
+    /// The spec says `store` holds nothing but what `button` put there. Have
+    /// it hold more words than the button has been pressed.
+    Surplus { store: StoreId, button: ButtonId },
+    /// The spec says a word of `tag` is echoed only for a press of `button`.
+    /// Have more echoed than the button has been pressed.
+    Unasked { tag: Tag, button: ButtonId },
+    /// Make one press of `button` put out exactly `runs`, with the price
+    /// beaten when it has.
     Burst { button: ButtonId, runs: Vec<Run> },
 }
 
 impl Goal {
-    /// Whether `button` did this. `events` are what `button` caused and
-    /// `tally` is everything done since the device was fresh, `button`
-    /// included.
+    /// Whether `button` did this. `events` are what `button` caused, `device`
+    /// is as it left it, and `tally` is everything done since the device was
+    /// fresh, `button` included.
     fn done(
         &self,
-        conserved: Tag,
+        price: Price,
         button: Option<ButtonId>,
         events: &[Event],
+        device: &Device,
         tally: &Tally,
     ) -> bool {
-        let held = tally.held(conserved);
         match self {
-            Goal::Cost { store, each } => {
-                let out = i64::from(tally.released(*store));
-                out > 0 && out * i64::from(*each) > held
-            }
-            Goal::Gain => held < 0,
+            Goal::Underpay => price.beaten(tally),
+            Goal::Surplus { store, button } => device.store(*store).count > tally.pressed(*button),
+            Goal::Unasked { tag, button } => tally.echoed(*tag) > tally.pressed(*button),
             Goal::Burst {
                 button: pressed,
                 runs: wanted,
-            } => button == Some(*pressed) && held <= 0 && runs(events) == *wanted,
+            } => button == Some(*pressed) && price.beaten(tally) && runs(events) == *wanted,
         }
     }
 }
@@ -138,8 +155,7 @@ pub struct Program {
     /// What the device says it does, a paragraph at a time.
     pub spec: &'static [&'static str],
     pub challenges: Vec<Challenge>,
-    /// The tag the spec promises to conserve. The rest are worth nothing.
-    pub conserved: Tag,
+    pub price: Price,
     pub device: Device,
 }
 
@@ -194,6 +210,11 @@ impl Session {
         &self.tape
     }
 
+    /// Everything counted since the device was fresh.
+    pub fn tally(&self) -> &Tally {
+        &self.tally
+    }
+
     pub fn press(&mut self, button: ButtonId) -> Vec<Event> {
         self.tape.push(button);
         let events = self.device.press(button);
@@ -216,9 +237,10 @@ impl Session {
             if self.verdicts[i] != Verdict::Open {
                 continue;
             }
+            let price = self.program.price;
             if !challenge
                 .goal
-                .done(self.program.conserved, button, events, &self.tally)
+                .done(price, button, events, &self.device, &self.tally)
             {
                 continue;
             }
@@ -228,12 +250,6 @@ impl Session {
                 self.proofs[i] = Some(self.tape.clone());
             }
         }
-    }
-
-    /// How many conserved words this attempt has fed in and not had back.
-    /// Less than nothing when the device has returned more than it was given.
-    pub fn held(&self) -> i64 {
-        self.tally.held(self.program.conserved)
     }
 
     /// How challenge number `challenge` stands in this attempt.
@@ -254,7 +270,7 @@ impl Session {
 
 /// How long a tape [`shortest`] will try before giving a challenge up.
 #[cfg(test)]
-pub(crate) const SEARCH_DEPTH: usize = 16;
+pub(crate) const SEARCH_DEPTH: usize = 14;
 
 /// A shortest tape that does challenge number `challenge` from a fresh device.
 /// `None` if nothing of [`SEARCH_DEPTH`] presses or fewer does.
@@ -263,8 +279,9 @@ pub(crate) fn shortest(program: &Program, challenge: usize) -> Option<Vec<Button
     use std::collections::{HashSet, VecDeque};
 
     let goal = &program.challenges[challenge].goal;
+    let price = program.price;
     let start = Tally::new(&program.device);
-    if goal.done(program.conserved, None, &[], &start) {
+    if goal.done(price, None, &[], &program.device, &start) {
         return Some(Vec::new());
     }
     // Two tapes that leave the registers, stores, queues and tally alike can
@@ -297,7 +314,7 @@ pub(crate) fn shortest(program: &Program, challenge: usize) -> Option<Vec<Button
             tally.note(&events);
             let mut tape = tape.clone();
             tape.push(button);
-            if goal.done(program.conserved, Some(button), &events, &tally) {
+            if goal.done(price, Some(button), &events, &device, &tally) {
                 return Some(tape);
             }
             if tape.len() < SEARCH_DEPTH && seen.insert((rest(&device), tally.clone())) {

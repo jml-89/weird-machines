@@ -1,7 +1,9 @@
-//! The weird-machines kernel: every rule of the game, and nothing about how it
-//! is shown or heard.
+//! The weird-machines kernel: the clockwork engine and the machine built on
+//! it, and nothing about how either is shown or heard.
 //!
-//! A machine is made of wheels and linkages and obeys four laws:
+//! A machine is made of wheels, hoppers, chutes and linkages. These four
+//! things are true of the engine as it stands. They were arrived at with the
+//! one machine there is, and a second may well need more:
 //!
 //! 1. **Wheels wrap.** A wheel has a fixed number of positions; going past
 //!    either end comes back round.

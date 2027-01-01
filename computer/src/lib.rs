@@ -1,33 +1,26 @@
-//! weird-machines, told as a general computer.
+//! weird-machines, the computer: chips that talk over a bus.
 //!
-//! This is the same game as the kernel next door, in a plainer dress. There
-//! the machine is clockwork — wheels, hoppers, chutes and pawls. Here it is a
-//! computer: registers, stores, queues and rules. The parts are the same parts
-//! and obey the same four laws:
+//! A device is a few chips. Each owns registers, which wrap, and stores, and a
+//! short table of rules; a rule answers a button, a register wrapping, a
+//! signal line or a word read off a queue, and its guards can each test one
+//! value of one register. Chips reach each other only over queues and signal
+//! lines. Every chip does what its own rules say. What the device does is what
+//! they do together.
 //!
-//! 1. **Registers wrap.** A register holds one of a fixed number of values;
-//!    counting past either end comes back round.
-//! 2. **Conditions are local.** A guard tests one value of one register. It
-//!    cannot compare, and it cannot sense a range.
-//! 3. **Rules are guarded updates.** When something happens, and no guard
-//!    objects, the device is updated. Updates cascade.
-//! 4. **Queues are blind.** A queue keeps its words in the order they came and
-//!    lets the first go without reading it. A rule can feel a word's tag only
-//!    once it has left.
-//!
-//! A program is a device, the spec sheet that describes it, the tag it is
-//! built to conserve, and challenges: things the spec says cannot be done.
-//! There is one so far, [`acc13`].
+//! A program is a device, the spec sheet that describes it, the price it
+//! names, and challenges: its guarantee, to be broken, and outputs to be got
+//! out of one press. There is one so far, [`acc13`], and the engine has been
+//! asked to carry nothing else.
 
 pub mod acc13;
 pub mod device;
 pub mod program;
 
 pub use device::{
-    ButtonId, Cond, Dest, Device, Dir, Event, Op, Queue, QueueId, Reg, RegId, Rule, Store, StoreId,
-    Tag, Trigger,
+    ButtonId, ChipId, Cond, Device, Dir, Event, LineId, Op, Queue, QueueId, Reg, RegId, Rule,
+    Store, StoreId, Tag, Trigger,
 };
-pub use program::{runs, Challenge, Goal, Item, Program, Run, Session, Tally, Verdict};
+pub use program::{runs, Challenge, Goal, Item, Price, Program, Run, Session, Tally, Verdict};
 
 /// Every program in the computer, in the order the operator meets them.
 pub fn programs() -> Vec<Program> {
@@ -45,34 +38,47 @@ mod tests {
     fn every_device_is_well_formed() {
         for program in programs() {
             let (d, t) = (&program.device, program.title);
+            let chip = |c: ChipId| assert!(c.0 < d.chips.len(), "{t}: {c:?}");
             let reg = |id: RegId| d.regs.get(id.0).unwrap_or_else(|| panic!("{t}: {id:?}"));
             for r in &d.regs {
+                chip(r.chip);
                 assert!(
                     r.modulus >= 2 && r.value < r.modulus,
                     "{t}: register {}",
                     r.name
                 );
             }
+            d.stores.iter().for_each(|s| chip(s.chip));
             let store = |s: StoreId| assert!(s.0 < d.stores.len(), "{t}: {s:?}");
             let queue = |q: QueueId| assert!(q.0 < d.queues.len(), "{t}: {q:?}");
+            let line = |l: LineId| assert!(l.0 < d.lines.len(), "{t}: {l:?}");
             let tag = |k: Tag| assert!(k.0 < d.tags.len(), "{t}: {k:?}");
-            let dest = |x: Dest| match x {
-                Dest::Store(s) => store(s),
-                Dest::Out => {}
-            };
+            let button = |b: ButtonId| assert!(b.0 < d.buttons.len(), "{t}: {b:?}");
             for q in &d.queues {
                 assert!(q.words.len() <= q.cap, "{t}: {} is overfull", q.name);
                 q.words.iter().for_each(|&k| tag(k));
             }
             assert!(!program.challenges.is_empty(), "{t}: nothing to do");
-            tag(program.conserved);
+            store(program.price.store);
+            button(program.price.button);
+            assert!(program.price.each > 0, "{t}: its price");
             for challenge in &program.challenges {
                 let c = challenge.text;
                 match &challenge.goal {
-                    Goal::Cost { store: s, .. } => store(*s),
-                    Goal::Gain => {}
-                    Goal::Burst { button, runs } => {
-                        assert!(button.0 < d.buttons.len(), "{t}: {c}");
+                    Goal::Underpay => {}
+                    Goal::Surplus {
+                        store: s,
+                        button: b,
+                    } => {
+                        store(*s);
+                        button(*b);
+                    }
+                    Goal::Unasked { tag: k, button: b } => {
+                        tag(*k);
+                        button(*b);
+                    }
+                    Goal::Burst { button: b, runs } => {
+                        button(*b);
                         assert!(runs.iter().all(|r| r.count > 0), "{t}: {c}");
                         for run in runs {
                             match run.item {
@@ -84,17 +90,17 @@ mod tests {
                 }
             }
             for r in &d.rules {
+                chip(r.chip);
                 match r.on {
-                    Trigger::Press(b) => assert!(b.0 < d.buttons.len(), "{t}: {b:?}"),
+                    Trigger::Press(b) => button(b),
                     Trigger::Wrap { reg: x, .. } => {
                         reg(x);
                     }
-                    Trigger::Popped { queue: q, tag: k } => {
+                    Trigger::Signal(l) => line(l),
+                    Trigger::Read { queue: q, tag: k } => {
                         queue(q);
                         tag(k);
                     }
-                    Trigger::Arrived { at } => dest(at),
-                    Trigger::Empty { queue: q } => queue(q),
                 }
                 for c in &r.unless {
                     assert!(c.is < reg(c.reg).modulus, "{t}: {c:?} is off its register");
@@ -104,24 +110,14 @@ mod tests {
                         Op::Add { reg: x, .. } => {
                             reg(x);
                         }
-                        Op::Dispense { store: s } => store(s),
                         Op::Push { queue: q, tag: k } => {
                             queue(q);
                             tag(k);
                         }
-                        Op::Pop { queue: q, to } => {
-                            queue(q);
-                            dest(to);
-                        }
-                        Op::Move {
-                            store: s,
-                            queue: q,
-                            tag: k,
-                        } => {
-                            store(s);
-                            queue(q);
-                            tag(k);
-                        }
+                        Op::Read { queue: q } => queue(q),
+                        Op::Signal(l) => line(l),
+                        Op::Keep { store: s } | Op::Release { store: s } => store(s),
+                        Op::Echo { tag: k } => tag(k),
                     }
                 }
             }
@@ -132,6 +128,14 @@ mod tests {
                     "{t}: {} is connected to nothing",
                     d.buttons[i]
                 );
+            }
+            // A line nobody signals, or nobody answers, is not a wire.
+            for i in 0..d.lines.len() {
+                let l = LineId(i);
+                let signals = |r: &Rule| r.ops.contains(&Op::Signal(l));
+                assert!(d.rules.iter().any(signals), "{t}: {} is dead", d.lines[i]);
+                let answers = |r: &Rule| r.on == Trigger::Signal(l);
+                assert!(d.rules.iter().any(answers), "{t}: {} is deaf", d.lines[i]);
             }
         }
     }
