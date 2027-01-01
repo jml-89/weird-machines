@@ -89,11 +89,9 @@ mod tests {
             for order in &level.orders {
                 let o = order.text;
                 match &order.goal {
-                    Goal::Audit {
-                        wheel: w,
-                        hopper: h,
-                    } => {
-                        wheel(*w);
+                    Goal::Audit { wheels, hopper: h } => {
+                        assert!(!wheels.is_empty(), "{t}: {o}");
+                        assert!(wheels.iter().all(|w| wheel(*w).size <= 10), "{t}: {o}");
                         hopper(*h);
                     }
                     Goal::Earned { till, sold, .. } => {
@@ -103,8 +101,16 @@ mod tests {
                     Goal::Round { wheel: w } => {
                         wheel(*w);
                     }
-                    Goal::Read { wheel: w, at } | Goal::Always { wheel: w, at } => {
-                        assert!(*at < wheel(*w).size, "{t}: {o}");
+                    // Each figure of the reading is one its wheel has.
+                    Goal::Read { wheels, at } | Goal::Always { wheels, at } => {
+                        assert!(!wheels.is_empty(), "{t}: {o}");
+                        let mut rest = *at;
+                        for w in wheels.iter().rev() {
+                            let size = u32::from(wheel(*w).size);
+                            assert!(size <= 10 && rest % 10 < size, "{t}: {o}");
+                            rest /= 10;
+                        }
+                        assert_eq!(rest, 0, "{t}: {o}");
                     }
                 }
             }

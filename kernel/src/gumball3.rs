@@ -1,6 +1,7 @@
 //! Gumball Vendor No. 3: No. 2 with a safeguard, and a branch.
 //!
-//! It is the vendor of `gumball2.rs` with a smaller wheel and one pawl more.
+//! It is the vendor of `gumball2.rs` with one small wheel for a counter, one
+//! gumball in its globe and one pawl more.
 //! The makers reasoned that a till which has taken nothing has nothing to
 //! hand back, so the linkage that passes a coin up from the till is stopped
 //! while TAKINGS reads 0. While there is a gumball to sell the pawl is never
@@ -19,13 +20,22 @@
 
 use crate::gumball2::{audit, machine, GUMBALLS, PARTS, TAKINGS, TILL};
 use crate::level::{Goal, Level, Order, Start};
+use crate::machine::Machine;
 
-pub use crate::gumball2::{A_COIN, COIN, ESCROW, KNOB, LEVER, STOCK};
+pub use crate::gumball2::{A_COIN, COIN, ESCROW, KNOB, LEVER};
 
 /// How many figures TAKINGS has.
 pub const PLACES: u8 = 6;
+/// What the globe holds when the machine is built.
+pub const STOCK: u32 = 1;
 /// The reading the last order wants left, whatever TAKINGS read before.
-pub const SET: u8 = 3;
+pub const SET: u32 = 3;
+
+/// This vendor as it stands when its globe was filled with `stock` and
+/// TAKINGS reads `taken`.
+fn vendor(stock: u32, taken: u8) -> Machine {
+    machine(&[PLACES], true, stock, u32::from(taken))
+}
 
 pub fn level() -> Level {
     const FIGURES: [&str; PLACES as usize] = ["0", "1", "2", "3", "4", "5"];
@@ -41,7 +51,7 @@ pub fn level() -> Level {
         blurb: "NO. 2 WITH A SAFEGUARD. MAKE IT READ WHAT YOU LIKE, WHATEVER IT READ BEFORE.",
         parts: &MANUAL,
         orders: vec![
-            audit(),
+            audit(1),
             Order {
                 text: "THE TILL KEEPS NO COIN THAT BOUGHT NOTHING.",
                 goal: Goal::Earned {
@@ -53,18 +63,18 @@ pub fn level() -> Level {
             Order {
                 text: "AT 3, WHATEVER IT READ BEFORE.",
                 goal: Goal::Always {
-                    wheel: TAKINGS,
+                    wheels: vec![TAKINGS],
                     at: SET,
                 },
             },
         ],
-        machine: machine(PLACES, true, 0),
+        machine: vendor(STOCK, 0),
         // As an earlier customer might have left it: the one gumball sold,
         // and TAKINGS wherever they stopped turning.
         starts: (0..PLACES)
             .map(|taken| Start {
                 name: FIGURES[usize::from(taken)],
-                machine: machine(PLACES, true, taken),
+                machine: vendor(STOCK, taken),
             })
             .collect(),
     }
@@ -87,10 +97,12 @@ mod tests {
     #[test]
     fn with_gumballs_to_sell_the_guarantee_holds() {
         let stock = u32::from(PLACES) - 1;
-        with_gumballs_to_sell(level(), stock, |s| {
+        let mut l = level();
+        l.machine = vendor(stock, 0);
+        with_gumballs_to_sell(l, |s| {
             assert!(open(s));
             let (takings, till, globe, ..) = stands(s);
-            assert_eq!(u32::from(takings), till);
+            assert_eq!(takings, till);
             assert_eq!(till, stock - globe);
         });
     }
